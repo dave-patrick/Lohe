@@ -7,6 +7,7 @@ import com.example.data.local.EpisodeEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PodcastEntity
 import com.example.data.repository.DiscoverCatalogItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -14,6 +15,8 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedReader
+import java.io.Reader
 import java.io.StringReader
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -507,8 +510,7 @@ class RssAndOpmlParser(
                 "Lohe/0.12.0 (Android; +https://lohe.app)",
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) LohePodcasts/1.0"
             )
-            var xmlBody: String? = null
-            var permanentRedirectUrl: String? = null
+            var parsedResult: Pair<PodcastEntity, List<EpisodeEntity>>? = null
             for ((idx, ua) in userAgents.withIndex()) {
                 val request = Request.Builder()
                     .url(feedUrl)
@@ -527,42 +529,80 @@ class RssAndOpmlParser(
                             }
                             prior = prior.priorResponse
                         }
-                        if (hadPermanentRedirect) {
-                            val finalUrl = response.request.url.toString()
-                            if (finalUrl.isNotBlank() && !finalUrl.equals(feedUrl, ignoreCase = true)) {
-                                permanentRedirectUrl = finalUrl
+                        val permanentRedirectUrl = if (hadPermanentRedirect) {
+                            response.request.url.toString().takeIf {
+                                it.isNotBlank() && !it.equals(feedUrl, ignoreCase = true)
+                            }
+                        } else {
+                            null
+                        }
+                        val streamReader = response.body?.charStream() ?: return@use
+                        BufferedReader(streamReader, 16 * 1024).use { buffered ->
+                            skipLeadingToXmlTag(buffered)
+                            val parsed = parseRssFeedReader(
+                                reader = buffered,
+                                feedUrl = feedUrl,
+                                fallbackTitle = fallbackTitle,
+                                category = category,
+                                fallbackArtUrl = fallbackArtUrl,
+                                maxEpisodes = maxEpisodes,
+                                insertPlaceholderIfEmpty = insertPlaceholderIfEmpty
+                            )
+                            parsedResult = if (permanentRedirectUrl != null) {
+                                parsed.first.copy(feedUrl = permanentRedirectUrl) to parsed.second
+                            } else {
+                                parsed
                             }
                         }
-                        xmlBody = response.body?.string()
                     } else if (idx == 0 && (response.code == 403 || response.code == 406 || response.code == 429)) {
                         retryWithFallbackUa = true
                     }
                 }
-                if (xmlBody != null || !retryWithFallbackUa) break
+                if (parsedResult != null || !retryWithFallbackUa) break
             }
-            val xml = xmlBody ?: return@withContext null
-            val parsed = parseRssFeedXml(
-                xmlContent = xml,
-                feedUrl = feedUrl,
-                fallbackTitle = fallbackTitle,
-                category = category,
-                fallbackArtUrl = fallbackArtUrl,
-                maxEpisodes = maxEpisodes,
-                insertPlaceholderIfEmpty = insertPlaceholderIfEmpty
-            )
-            val resolvedFeed = permanentRedirectUrl
-            if (resolvedFeed != null) {
-                parsed.first.copy(feedUrl = resolvedFeed) to parsed.second
-            } else {
-                parsed
-            }
-        } catch (_: Exception) {
+            parsedResult
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             null
         }
     }
 
     fun parseRssFeedXml(
         xmlContent: String,
+        feedUrl: String,
+        fallbackTitle: String = "Subscribed Show",
+        category: String = "Podcasts",
+        fallbackArtUrl: String = "",
+        maxEpisodes: Int = 0, // 0 or negative = parse all episodes in feed
+        insertPlaceholderIfEmpty: Boolean = true
+    ): Pair<PodcastEntity, List<EpisodeEntity>> {
+        val buffered = BufferedReader(StringReader(xmlContent))
+        skipLeadingToXmlTag(buffered)
+        return parseRssFeedReader(
+            reader = buffered,
+            feedUrl = feedUrl,
+            fallbackTitle = fallbackTitle,
+            category = category,
+            fallbackArtUrl = fallbackArtUrl,
+            maxEpisodes = maxEpisodes,
+            insertPlaceholderIfEmpty = insertPlaceholderIfEmpty
+        )
+    }
+
+    private fun skipLeadingToXmlTag(reader: BufferedReader) {
+        for (i in 0 until 256) {
+            reader.mark(1)
+            val ch = reader.read()
+            if (ch == -1) return
+            if (ch == '<'.code) {
+                reader.reset()
+                return
+            }
+        }
+    }
+
+    private fun parseRssFeedReader(
+        reader: Reader,
         feedUrl: String,
         fallbackTitle: String = "Subscribed Show",
         category: String = "Podcasts",
@@ -577,17 +617,11 @@ class RssAndOpmlParser(
         var channelArt = fallbackArtUrl
 
         val episodes = mutableListOf<EpisodeEntity>()
-        val cleanedXml = xmlContent
-            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
-            .let { raw ->
-                val tagStart = raw.indexOf('<')
-                if (tagStart > 0) raw.substring(tagStart) else raw
-            }
 
         try {
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-            parser.setInput(StringReader(cleanedXml))
+            parser.setInput(reader)
 
             var inItem = false
             var inImage = false
@@ -774,7 +808,8 @@ class RssAndOpmlParser(
                 }
                 eventType = parser.next()
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             // Keep partial parse
         }
 
@@ -810,24 +845,25 @@ class RssAndOpmlParser(
         return podcast to episodes
     }
 
-    private fun readElementTextSafely(parser: XmlPullParser): String {
+    private fun readElementTextSafely(parser: XmlPullParser, maxChars: Int = 32_768): String {
         val sb = StringBuilder()
         var depth = 1
         while (depth > 0) {
             when (parser.next()) {
                 XmlPullParser.TEXT, XmlPullParser.CDSECT -> {
                     val piece = parser.text.orEmpty()
-                    if (piece.isNotBlank()) {
+                    if (piece.isNotBlank() && sb.length < maxChars) {
                         if (sb.isNotEmpty() && !sb.last().isWhitespace() && !piece.first().isWhitespace()) {
                             sb.append(' ')
                         }
-                        sb.append(piece)
+                        val remaining = maxChars - sb.length
+                        if (piece.length <= remaining) sb.append(piece) else sb.append(piece, 0, remaining)
                     }
                 }
                 XmlPullParser.START_TAG -> {
                     depth++
                     val tag = parser.name?.lowercase(Locale.ROOT).orEmpty()
-                    if (tag == "br" || tag == "p") sb.append('\n')
+                    if ((tag == "br" || tag == "p") && sb.length < maxChars) sb.append('\n')
                 }
                 XmlPullParser.END_TAG -> depth--
                 XmlPullParser.END_DOCUMENT -> break

@@ -63,6 +63,12 @@ interface LoheDao {
     @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND isArchived = 0 ORDER BY publishedAt DESC")
     fun getEpisodesByPodcastId(podcastId: String): Flow<List<EpisodeEntity>>
 
+    @Query("SELECT * FROM episodes WHERE podcastId = :podcastId")
+    suspend fun getAllEpisodesForPodcastOnce(podcastId: String): List<EpisodeEntity>
+
+    @Query("SELECT id FROM episodes")
+    suspend fun getAllEpisodeIdsOnce(): List<String>
+
     @Query("SELECT * FROM episodes WHERE id = :episodeId LIMIT 1")
     suspend fun getEpisodeById(episodeId: String): EpisodeEntity?
 

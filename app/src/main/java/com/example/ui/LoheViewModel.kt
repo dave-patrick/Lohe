@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.download.EpisodeDownloadManager
@@ -53,6 +54,7 @@ import com.example.ui.components.PlaylistBatchAction
 import com.example.ui.components.PodcastBatchAction
 import com.example.ui.theme.QueuePresetColor
 import com.example.ui.theme.ThemePreference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -206,6 +208,7 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
     val isRefreshingFeeds: StateFlow<Boolean> = _isRefreshingFeeds.asStateFlow()
 
     private var lastAutoRefreshAttemptMs = 0L
+    private val createdElapsedMs = SystemClock.elapsedRealtime()
 
     private val _previewTargetItem = MutableStateFlow<DiscoverCatalogItem?>(null)
     val previewTargetItem: StateFlow<DiscoverCatalogItem?> = _previewTargetItem.asStateFlow()
@@ -372,19 +375,24 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChanged()
                 .collectLatest { (enabled, intervalHours) ->
                     withContext(Dispatchers.IO) {
-                        proFeatures.schedulePeriodicSync(
-                            context = getApplication(),
-                            intervalHours = intervalHours,
-                            wifiOnly = false,
-                            enabled = enabled
-                        )
+                        try {
+                            proFeatures.schedulePeriodicSync(
+                                context = getApplication(),
+                                intervalHours = intervalHours,
+                                wifiOnly = false,
+                                enabled = enabled
+                            )
+                        } catch (t: Throwable) {
+                            if (t is CancellationException) throw t
+                        }
                     }
                 }
         }
 
-        // Automatically refresh stale feeds on startup
+        // Automatically refresh stale feeds on startup after UI settles
         viewModelScope.launch {
-            refreshStaleFeedsIfNeeded()
+            delay(2_500L)
+            refreshStaleFeedsIfNeeded(bypassWarmup = true)
         }
 
         // Keep player controller audio & shake-to-extend aligned with preferences
@@ -1016,9 +1024,11 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshStaleFeedsIfNeeded(
         staleAfterMs: Long = 20L * 60_000L,
-        minCooldownMs: Long = 10L * 60_000L
+        minCooldownMs: Long = 10L * 60_000L,
+        bypassWarmup: Boolean = false
     ) {
         if (!settingsState.value.backgroundSyncEnabled) return
+        if (!bypassWarmup && SystemClock.elapsedRealtime() - createdElapsedMs < 2_500L) return
         val now = System.currentTimeMillis()
         if (now - lastAutoRefreshAttemptMs < minCooldownMs || _isRefreshingFeeds.value) return
         lastAutoRefreshAttemptMs = now
@@ -1034,6 +1044,9 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
                 postStatusMessage("Updating ${podcast.title}...")
                 val (added, alerts) = repository.refreshPodcastFeed(podcast.id)
                 handlePostFeedRefresh(added, alerts, quietIfNoneAdded = false, showName = podcast.title)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                postStatusMessage("Unable to update ${podcast.title}: ${t.localizedMessage ?: "Network error"}")
             } finally {
                 _isRefreshingFeeds.value = false
             }
@@ -1052,6 +1065,11 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
                 repository.refreshAllSubscribedFeedsWithAlerts()
             }
             handlePostFeedRefresh(added, alerts, quietIfNoneAdded = !showStartBanner, showName = null)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            if (showStartBanner) {
+                postStatusMessage("Feed refresh failed: ${t.localizedMessage ?: "Network error"}")
+            }
         } finally {
             _isRefreshingFeeds.value = false
         }
