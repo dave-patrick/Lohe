@@ -71,6 +71,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -81,6 +82,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,7 +144,7 @@ import com.example.ui.theme.LoheCyanAccent
 import com.example.ui.theme.LoheElectricBlue
 import com.example.ui.theme.LoheSurfaceCardDark
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistsTabScreen(
     settings: LoheUserSettings,
@@ -172,7 +176,9 @@ fun PlaylistsTabScreen(
     onAddToUpNext: (EpisodeEntity, Boolean) -> Unit = { ep, beg -> onToggleUpNext(ep, beg) },
     onSwipeEpisodeAction: (EpisodeEntity, EpisodeSwipeAction) -> Unit = { _, _ -> },
     onBatchEpisodeAction: (List<EpisodeEntity>, EpisodeBatchAction) -> Unit = { _, _ -> },
-    onBatchPlaylistAction: (List<PlaylistEntity>, PlaylistBatchAction) -> Unit = { _, _ -> }
+    onBatchPlaylistAction: (List<PlaylistEntity>, PlaylistBatchAction) -> Unit = { _, _ -> },
+    isRefreshingFeeds: Boolean = false,
+    onRefreshFeeds: () -> Unit = {}
 ) {
     val activePlaylist = remember(playlists, selectedPlaylistId) {
         playlists.find { it.id == selectedPlaylistId }
@@ -205,7 +211,9 @@ fun PlaylistsTabScreen(
                 onToggleDownloaded = onToggleDownloaded,
                 onMarkPlayed = onMarkPlayed,
                 onOpenNotes = onOpenNotes,
-                onOpenSettings = onOpenSettings
+                onOpenSettings = onOpenSettings,
+                isRefreshing = isRefreshingFeeds,
+                onRefresh = onRefreshFeeds
             )
             return@BoxWithConstraints
         }
@@ -520,6 +528,25 @@ fun PlaylistsTabScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val playlistsPullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshingFeeds,
+            onRefresh = onRefreshFeeds,
+            state = playlistsPullState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = playlistsPullState,
+                    isRefreshing = isRefreshingFeeds,
+                    containerColor = cardBg,
+                    color = LoheElectricBlue,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("playlists_pull_to_refresh")
+        ) {
         if (settings.playlistsGridView) {
             LazyVerticalGrid(
                 state = playlistGridState,
@@ -527,9 +554,7 @@ fun PlaylistsTabScreen(
                 contentPadding = PaddingValues(bottom = if (isPlaylistMultiSelectMode) 12.dp else 24.dp, top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             ) {
                 items(localPlaylists, key = { it.id }) { pl ->
                     val plEps = resolvePlaylistEpisodes(pl, episodes)
@@ -824,9 +849,7 @@ fun PlaylistsTabScreen(
                 state = playlistListState,
                 contentPadding = PaddingValues(bottom = if (isPlaylistMultiSelectMode) 12.dp else 24.dp, top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             ) {
                 itemsIndexed(localPlaylists, key = { _, p -> p.id }) { _, pl ->
                     val plEps = resolvePlaylistEpisodes(pl, episodes)
@@ -1009,6 +1032,7 @@ fun PlaylistsTabScreen(
                 }
             }
         }
+        }
 
         if (isPlaylistMultiSelectMode) {
             PlaylistMultiSelectActionBar(
@@ -1060,7 +1084,9 @@ fun PlaylistsTabScreen(
                             onMarkPlayed = onMarkPlayed,
                             onOpenNotes = onOpenNotes,
                             onOpenSettings = onOpenSettings,
-                            isEmbeddedPane = true
+                            isEmbeddedPane = true,
+                            isRefreshing = isRefreshingFeeds,
+                            onRefresh = onRefreshFeeds
                         )
                     } else {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1193,7 +1219,7 @@ private fun PlaylistCollageArtwork(episodes: List<EpisodeEntity>, fallbackTitle:
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDetailScreen(
     playlist: PlaylistEntity,
@@ -1216,7 +1242,9 @@ fun PlaylistDetailScreen(
     onMarkPlayed: (EpisodeEntity, Boolean) -> Unit,
     onOpenNotes: (EpisodeEntity) -> Unit,
     onOpenSettings: () -> Unit,
-    isEmbeddedPane: Boolean = false
+    isEmbeddedPane: Boolean = false,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
     var filterUnplayed by remember { mutableStateOf(false) }
     var sortNewest by remember { mutableStateOf(true) }
@@ -1471,12 +1499,29 @@ fun PlaylistDetailScreen(
             }
         }
 
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = if (isMultiSelectMode) 12.dp else 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        val detailPullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            state = detailPullState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = detailPullState,
+                    isRefreshing = isRefreshing,
+                    containerColor = cardBg,
+                    color = LoheElectricBlue,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .testTag("playlist_detail_pull_to_refresh")
+        ) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = if (isMultiSelectMode) 12.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(displayed, key = { _, e -> e.id }) { idx, ep ->
                 val isPlayingEp = playbackState.currentEpisode?.id == ep.id && playbackState.isPlaying
@@ -1614,6 +1659,7 @@ fun PlaylistDetailScreen(
                     }
                 }
             }
+        }
         }
 
         if (isMultiSelectMode) {

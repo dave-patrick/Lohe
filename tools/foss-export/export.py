@@ -209,6 +209,9 @@ def write_foss_resources(out):
     light_icon = out / "tools/foss-export/assets/foss_app_icon.png"
     if light_icon.exists():
         shutil.copy2(light_icon, out / "app/src/main/res/drawable/official_app_icon.png")
+        light_fg_art = out / "tools/foss-export/assets/foss_launcher_foreground_art.png"
+        if light_fg_art.exists():
+            shutil.copy2(light_fg_art, out / "app/src/main/res/drawable/ic_launcher_foreground_art.png")
         patch(
             out / "app/src/main/res/drawable/ic_launcher_background.xml",
             lambda t: sub_once(t, r'android:fillColor="#[0-9A-Fa-f]{6,8}"', 'android:fillColor="#F4F9FF"', "FOSS light icon background"),

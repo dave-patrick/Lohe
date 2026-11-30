@@ -655,7 +655,9 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
                                             onAddToUpNext = viewModel::addEpisodeToUpNext,
                                             onSwipeEpisodeAction = viewModel::executeEpisodeSwipeAction,
                                             onBatchEpisodeAction = viewModel::executeBatchEpisodeAction,
-                                            onBatchPlaylistAction = viewModel::executeBatchPlaylistAction
+                                            onBatchPlaylistAction = viewModel::executeBatchPlaylistAction,
+                                            isRefreshingFeeds = isRefreshingFeeds,
+                                            onRefreshFeeds = viewModel::refreshSubscribedFeedsNow
                                         )
 
                                         PrimaryTab.UP_NEXT -> UpNextTabScreen(

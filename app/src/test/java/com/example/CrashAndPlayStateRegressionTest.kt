@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -259,5 +261,107 @@ class CrashAndPlayStateRegressionTest {
                 prefs.setLastPlayingEpisodeId("")
             }
         }
+    }
+
+    @Test
+    fun podcastsAndPlaylistsTabs_pullDownAndRelease_triggersRefresh() {
+        val samplePod = PodcastEntity(
+            id = "ptr_pod",
+            title = "Pull Refresh Show",
+            author = "Host",
+            description = "Desc",
+            feedUrl = "https://example.com/ptr.xml",
+            artworkUrl = "",
+            category = "Tech"
+        )
+        val samplePlaylist = com.example.data.local.PlaylistEntity(
+            id = "ptr_pl",
+            name = "Pull Refresh Mix",
+            folderName = "General",
+            assignedPodcastIdsCsv = "ptr_pod"
+        )
+        var podcastsRefreshed = 0
+        var playlistsRefreshed = 0
+
+        composeTestRule.setContent {
+            LoheTheme {
+                androidx.compose.foundation.layout.Column {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .width(400.dp)
+                    ) {
+                        com.example.ui.screens.PodcastsTabScreen(
+                            settings = LoheUserSettings(),
+                            podcasts = listOf(samplePod),
+                            episodes = listOf(testEpisode("ptr_ep", podcastId = "ptr_pod")),
+                            upNextEpisodes = emptyList(),
+                            selectedPodcastId = null,
+                            playbackState = PlaybackUiState(),
+                            onSelectPodcast = {},
+                            onOpenSettings = {},
+                            onUpdateAutoQueue = { _, _ -> },
+                            onUnsubscribePodcast = {},
+                            onImportOpml = {},
+                            onAddRssUrl = {},
+                            onPlayEpisode = {},
+                            onToggleUpNext = { _, _ -> },
+                            onToggleStarred = {},
+                            onToggleDownloaded = {},
+                            onMarkEpisodePlayed = { _, _ -> },
+                            onResetEpisodeProgress = {},
+                            onOpenNotes = {},
+                            onRefreshFeeds = { podcastsRefreshed++ },
+                            isRefreshingFeeds = false
+                        )
+                    }
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .width(400.dp)
+                    ) {
+                        com.example.ui.screens.PlaylistsTabScreen(
+                            settings = LoheUserSettings(),
+                            playlists = listOf(samplePlaylist),
+                            podcasts = listOf(samplePod),
+                            episodes = listOf(testEpisode("ptr_ep", podcastId = "ptr_pod")),
+                            upNextEpisodes = emptyList(),
+                            selectedPlaylistId = null,
+                            selectedFolder = "All",
+                            playbackState = PlaybackUiState(),
+                            resolvePlaylistEpisodes = { _, eps -> eps },
+                            onSelectPlaylist = {},
+                            onSelectFolder = {},
+                            onToggleGridView = {},
+                            onCreatePlaylist = { _, _, _ -> },
+                            onDeletePlaylist = {},
+                            onTogglePinned = {},
+                            onUpdateFolder = { _, _ -> },
+                            onUpdateAssignedPodcasts = { _, _ -> },
+                            onQueueEpisodes = {},
+                            onPlayEpisode = {},
+                            onToggleUpNext = { _, _ -> },
+                            onToggleStarred = {},
+                            onToggleDownloaded = {},
+                            onMarkPlayed = { _, _ -> },
+                            onOpenNotes = {},
+                            onOpenSettings = {},
+                            isRefreshingFeeds = false,
+                            onRefreshFeeds = { playlistsRefreshed++ }
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("podcasts_pull_to_refresh")
+            .performTouchInput { swipeDown(startY = 20f, endY = 500f) }
+        composeTestRule.waitForIdle()
+        assertTrue("Pull-to-refresh on Podcasts should trigger refresh", podcastsRefreshed >= 1)
+
+        composeTestRule.onNodeWithTag("playlists_pull_to_refresh")
+            .performTouchInput { swipeDown(startY = 20f, endY = 500f) }
+        composeTestRule.waitForIdle()
+        assertTrue("Pull-to-refresh on Playlists should trigger refresh", playlistsRefreshed >= 1)
     }
 }

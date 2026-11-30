@@ -74,6 +74,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -88,6 +89,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -222,7 +226,7 @@ fun countPodcastsByFilter(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PodcastsTabScreen(
     settings: LoheUserSettings,
@@ -793,54 +797,77 @@ fun PodcastsTabScreen(
                     }
                 }
 
-                if (podcasts.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "No podcasts yet. Import OPML or explore Discover.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                val podcastsPullState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = isRefreshingFeeds,
+                    onRefresh = onRefreshFeeds,
+                    state = podcastsPullState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = podcastsPullState,
+                            isRefreshing = isRefreshingFeeds,
+                            containerColor = if (MaterialTheme.colorScheme.background == LoheBackgroundDark) LoheSurfaceCardDark else MaterialTheme.colorScheme.surface,
+                            color = LoheElectricBlue,
+                            modifier = Modifier.align(Alignment.TopCenter)
                         )
-                    }
-                } else if (displayedPodcasts.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = "No podcasts match \"${settings.podcastFilterOption.label}\".",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Try another filter or show your full library.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        OutlinedButton(
-                            onClick = { onFilterChange(PodcastFilterOption.ALL) },
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("podcasts_pull_to_refresh")
+                ) {
+                    if (podcasts.isEmpty()) {
+                        Box(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("podcasts_clear_filter_button")
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("Show All Podcasts")
+                            Text(
+                                text = "No podcasts yet. Import OPML or explore Discover.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    }
-                } else if (isGridView) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(bottom = if (isPodcastMultiSelectMode) 12.dp else 24.dp, top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
+                    } else if (displayedPodcasts.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "No podcasts match \"${settings.podcastFilterOption.label}\".",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Try another filter or show your full library.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            OutlinedButton(
+                                onClick = { onFilterChange(PodcastFilterOption.ALL) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("podcasts_clear_filter_button")
+                            ) {
+                                Text("Show All Podcasts")
+                            }
+                        }
+                    } else if (isGridView) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(bottom = if (isPodcastMultiSelectMode) 12.dp else 24.dp, top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                         items(displayedPodcasts, key = { it.id }) { podcast ->
                             val showEpisodes = episodes.filter { it.podcastId == podcast.id }
                             val unplayedCount = showEpisodes.count { !it.isPlayed }
@@ -971,9 +998,7 @@ fun PodcastsTabScreen(
                     LazyColumn(
                         contentPadding = PaddingValues(bottom = if (isPodcastMultiSelectMode) 12.dp else 24.dp, top = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         items(displayedPodcasts, key = { it.id }) { podcast ->
                             val showEpisodes = episodes.filter { it.podcastId == podcast.id }
@@ -1063,6 +1088,7 @@ fun PodcastsTabScreen(
                             }
                         }
                     }
+                }
                 }
 
                 if (isPodcastMultiSelectMode) {
@@ -1189,7 +1215,7 @@ fun PodcastsTabScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PodcastDetailScreen(
     podcast: PodcastEntity,
@@ -1382,12 +1408,30 @@ fun PodcastDetailScreen(
             }
         }
 
+        val detailPullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefreshShow,
+            state = detailPullState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = detailPullState,
+                    isRefreshing = isRefreshing,
+                    containerColor = cardBg,
+                    color = LoheElectricBlue,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("podcast_detail_pull_to_refresh")
+        ) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = if (isMultiSelectMode) 12.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
                 .testTag("podcast_detail_list")
         ) {
             // Show Summary Card
@@ -1695,6 +1739,7 @@ fun PodcastDetailScreen(
                     }
                 }
             }
+        }
         }
 
         if (isMultiSelectMode) {
