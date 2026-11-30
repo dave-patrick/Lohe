@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -244,6 +245,8 @@ fun PodcastsTabScreen(
     onResetEpisodeProgress: (EpisodeEntity) -> Unit,
     onOpenNotes: (EpisodeEntity) -> Unit,
     onRefreshFeeds: () -> Unit = {},
+    isRefreshingFeeds: Boolean = false,
+    onRefreshSinglePodcast: (PodcastEntity) -> Unit = {},
     onUpdateAudioOverrides: (PodcastEntity, Boolean, Float, Boolean, Int) -> Unit = { _, _, _, _, _ -> },
     onUpdateSkips: (PodcastEntity, Int, Int) -> Unit = { _, _, _ -> },
     onPlayNext: (EpisodeEntity) -> Unit = { onToggleUpNext(it, true) },
@@ -289,7 +292,9 @@ fun PodcastsTabScreen(
                     onUpdateAudioOverrides(activeShow, useCustom, spd, skipSil, boost)
                 },
                 onUpdateSkips = { intro, outro -> onUpdateSkips(activeShow, intro, outro) },
-                onToggleNotifications = { enabled -> onToggleNotifications(activeShow, enabled) }
+                onToggleNotifications = { enabled -> onToggleNotifications(activeShow, enabled) },
+                isRefreshing = isRefreshingFeeds,
+                onRefreshShow = { onRefreshSinglePodcast(activeShow) }
             )
             return@BoxWithConstraints
         }
@@ -515,16 +520,25 @@ fun PodcastsTabScreen(
                             }
                             IconButton(
                                 onClick = onRefreshFeeds,
+                                enabled = !isRefreshingFeeds,
                                 modifier = Modifier
                                     .size(36.dp)
                                     .testTag("podcasts_refresh_feeds_button")
                             ) {
-                                Icon(
-                                    Icons.Filled.Refresh,
-                                    contentDescription = "Refresh Feeds",
-                                    tint = LoheCyanAccent,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                if (isRefreshingFeeds) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = LoheCyanAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Refresh,
+                                        contentDescription = "Refresh Feeds",
+                                        tint = LoheCyanAccent,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                             val rssLocked = Edition.HAS_PRO && !settings.isProUnlocked
                             Box {
@@ -1103,7 +1117,9 @@ fun PodcastsTabScreen(
                                 onUpdateAudioOverrides(paneDetailShow, useCustom, spd, skipSil, boost)
                             },
                             onUpdateSkips = { intro, outro -> onUpdateSkips(paneDetailShow, intro, outro) },
-                            onToggleNotifications = { enabled -> onToggleNotifications(paneDetailShow, enabled) }
+                            onToggleNotifications = { enabled -> onToggleNotifications(paneDetailShow, enabled) },
+                            isRefreshing = isRefreshingFeeds,
+                            onRefreshShow = { onRefreshSinglePodcast(paneDetailShow) }
                         )
                     } else {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1199,7 +1215,9 @@ fun PodcastDetailScreen(
     isEmbeddedPane: Boolean = false,
     onUpdateAudioOverrides: (Boolean, Float, Boolean, Int) -> Unit = { _, _, _, _ -> },
     onUpdateSkips: (Int, Int) -> Unit = { _, _ -> },
-    onToggleNotifications: (Boolean) -> Unit = {}
+    onToggleNotifications: (Boolean) -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefreshShow: () -> Unit = {}
 ) {
     var activeFilter by remember { mutableStateOf("All") }
     var sortNewestFirst by remember { mutableStateOf(true) }
@@ -1324,6 +1342,27 @@ fun PodcastDetailScreen(
                     }
                     IconButton(onClick = { sortNewestFirst = !sortNewestFirst }, modifier = Modifier.size(42.dp)) {
                         Icon(Icons.Filled.SwapVert, contentDescription = "Sort Episodes", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(
+                        onClick = onRefreshShow,
+                        enabled = !isRefreshing,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .testTag("podcast_detail_refresh_button")
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = LoheCyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = "Refresh Show",
+                                tint = LoheCyanAccent
+                            )
+                        }
                     }
                     if (!isEmbeddedPane) {
                         IconButton(

@@ -136,6 +136,7 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
     val importProgressState by viewModel.importProgressState.collectAsStateWithLifecycle()
     val lastImportSummary by viewModel.lastImportSummary.collectAsStateWithLifecycle()
     val downloadingEpisodeIds by viewModel.downloadingEpisodeIds.collectAsStateWithLifecycle()
+    val isRefreshingFeeds by viewModel.isRefreshingFeeds.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Sync Pro entitlement, Now Playing, Shows, and Up Next to paired Wear OS watch (no-op in FOSS)
@@ -390,6 +391,7 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.proFeatures.stopFloatingOverlay(context)
+                    viewModel.refreshStaleFeedsIfNeeded()
                 }
                 else -> Unit
             }
@@ -580,6 +582,8 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
                                             onResetEpisodeProgress = viewModel::resetEpisodeProgress,
                                             onOpenNotes = { viewModel.openEpisodeNotes(it) },
                                             onRefreshFeeds = viewModel::refreshSubscribedFeedsNow,
+                                            isRefreshingFeeds = isRefreshingFeeds,
+                                            onRefreshSinglePodcast = viewModel::refreshSinglePodcast,
                                             onUpdateAudioOverrides = viewModel::updatePodcastAudioOverrides,
                                             onUpdateSkips = viewModel::setPodcastSkips,
                                             onPlayNext = viewModel::playEpisodeNext,

@@ -17,8 +17,16 @@ import com.example.data.sync.DriveMergeResult
 import com.example.data.sync.DriveSyncEngine
 import com.example.data.sync.DriveSyncLocalJournal
 import com.example.notifications.NewEpisodeAlert
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.util.UUID
 
@@ -49,6 +57,7 @@ class LoheRepository(
     private val downloadManager: EpisodeDownloadManager? = null,
     private val preferencesRepository: LohePreferencesRepository? = null
 ) {
+    private val feedRefreshMutex = Mutex()
     val subscribedPodcasts: Flow<List<PodcastEntity>> = dao.getSubscribedPodcasts()
     val activeEpisodes: Flow<List<EpisodeEntity>> = dao.getActiveEpisodes()
     val allEpisodes: Flow<List<EpisodeEntity>> = dao.getAllEpisodes()
@@ -521,13 +530,14 @@ class LoheRepository(
         val realExisting = existingForPodcast.filter {
             !it.id.startsWith("opml_ep_") && !it.audioUrl.contains("exoplayer-test-media", ignoreCase = true)
         }
+        val maxPlausiblePubAt = System.currentTimeMillis() + 365L * 86_400_000L
         val newestExistingPubAt = realExisting
-            .filter { it.publishedAt > 0L }
+            .filter { it.publishedAt in 1L..maxPlausiblePubAt }
             .maxOfOrNull { it.publishedAt } ?: 0L
-        // Keep a 7-day overlap window for newly published or slightly back-dated episodes,
+        // Keep a 14-day overlap window for newly published or slightly back-dated episodes,
         // without flooding established/imported shows with 1,000+ historical back-catalog episodes.
         val backCatalogCutoffMs = if (realExisting.isNotEmpty() && newestExistingPubAt > 0L) {
-            (newestExistingPubAt - 7L * 24L * 3_600_000L).coerceAtLeast(0L)
+            (newestExistingPubAt - 14L * 24L * 3_600_000L).coerceAtLeast(0L)
         } else {
             0L
         }
@@ -1127,82 +1137,172 @@ class LoheRepository(
     }
 
     suspend fun refreshAllSubscribedFeedsWithAlerts(): Pair<Int, List<NewEpisodeAlert>> {
-        val podcasts = dao.getSubscribedPodcasts().first()
-        val existingEpisodes = dao.getAllEpisodes().first()
-        val existingByPodcast = existingEpisodes.groupBy { it.podcastId }
-        val existingQueue = dao.getUpNextEpisodes().first()
-        var minOrder = existingQueue.minOfOrNull { it.upNextOrder } ?: 0
-        var maxOrder = existingQueue.maxOfOrNull { it.upNextOrder } ?: 0
-        var addedCount = 0
-        val alerts = mutableListOf<NewEpisodeAlert>()
+        val podcasts = dao.getSubscribedPodcasts().first().filter { it.feedUrl.isNotBlank() }
+        return refreshPodcastListWithAlerts(podcasts)
+    }
 
-        for (pod in podcasts) {
-            if (pod.feedUrl.isBlank()) continue
-            val parsed = parser.fetchPodcastFeed(
-                feedUrl = pod.feedUrl,
-                fallbackTitle = pod.title,
-                category = pod.category,
-                fallbackArtUrl = pod.artworkUrl,
-                maxEpisodes = 0
-            ) ?: continue
-            val existingForPod = existingByPodcast[pod.id].orEmpty()
-            val (newEps, matchedPairs) = selectNewFeedEpisodesForPodcast(
-                podcastId = pod.id,
-                existingForPodcast = existingForPod,
-                incomingFromFeed = parsed.second
-            )
-            for ((matchedExisting, raw) in matchedPairs) {
-                // Heal missing/corrupted duration or publish date from live RSS feed without altering played status
-                val needsDuration = matchedExisting.durationMs <= 5_000L && raw.durationMs > matchedExisting.durationMs
-                val needsPublishedAt = matchedExisting.publishedAt <= 0L && raw.publishedAt > 0L
-                val needsArt = (matchedExisting.artworkUrl.isBlank() || matchedExisting.artworkUrl.startsWith("drawable://")) &&
-                    raw.artworkUrl.startsWith("http")
-                if (needsDuration || needsPublishedAt || needsArt) {
-                    val newDuration = if (needsDuration) raw.durationMs else matchedExisting.durationMs
-                    val newPublishedAt = if (needsPublishedAt) raw.publishedAt else matchedExisting.publishedAt
-                    val newArtwork = if (needsArt) raw.artworkUrl else matchedExisting.artworkUrl
-                    dao.healEpisodeMetadata(
-                        episodeId = matchedExisting.id,
-                        durationMs = newDuration,
-                        publishedAt = newPublishedAt,
-                        artworkUrl = newArtwork,
-                        descriptionHtml = matchedExisting.descriptionHtml
-                    )
-                }
-            }
-            if (newEps.isNotEmpty()) {
-                val mode = AutoQueueMode.entries.find { it.name == pod.autoQueueMode } ?: AutoQueueMode.OFF
-                val autoQueueCutoffMs = System.currentTimeMillis() - 14L * 24L * 3_600_000L
-                val prepared = newEps.map { raw ->
-                    val eligibleForAutoQueue = raw.publishedAt <= 0L || raw.publishedAt >= autoQueueCutoffMs
-                    when {
-                        mode == AutoQueueMode.BEGINNING && eligibleForAutoQueue ->
-                            raw.copy(podcastId = pod.id, podcastTitle = pod.title, inUpNext = true, upNextOrder = --minOrder)
-                        mode == AutoQueueMode.END && eligibleForAutoQueue ->
-                            raw.copy(podcastId = pod.id, podcastTitle = pod.title, inUpNext = true, upNextOrder = ++maxOrder)
-                        else ->
-                            raw.copy(podcastId = pod.id, podcastTitle = pod.title)
+    suspend fun refreshStaleSubscribedFeedsWithAlerts(staleAfterMs: Long): Pair<Int, List<NewEpisodeAlert>> {
+        val cutoff = System.currentTimeMillis() - staleAfterMs.coerceAtLeast(0L)
+        val podcasts = dao.getSubscribedPodcasts().first().filter {
+            it.feedUrl.isNotBlank() && it.lastSyncedAt <= cutoff
+        }
+        return refreshPodcastListWithAlerts(podcasts)
+    }
+
+    suspend fun refreshPodcastFeed(podcastId: String): Pair<Int, List<NewEpisodeAlert>> {
+        val pod = dao.getPodcastById(podcastId) ?: return 0 to emptyList()
+        if (pod.feedUrl.isBlank()) return 0 to emptyList()
+        return refreshPodcastListWithAlerts(listOf(pod))
+    }
+
+    private suspend fun refreshPodcastListWithAlerts(
+        podcasts: List<PodcastEntity>
+    ): Pair<Int, List<NewEpisodeAlert>> {
+        if (podcasts.isEmpty()) return 0 to emptyList()
+        val semaphore = Semaphore(6)
+        val fetchedFeeds = coroutineScope {
+            podcasts.map { pod ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val parsed = parser.fetchPodcastFeed(
+                            feedUrl = pod.feedUrl,
+                            fallbackTitle = pod.title,
+                            category = pod.category,
+                            fallbackArtUrl = pod.artworkUrl,
+                            maxEpisodes = 0,
+                            insertPlaceholderIfEmpty = false
+                        )
+                        pod to parsed
                     }
                 }
-                dao.insertEpisodes(prepared)
-                addedCount += prepared.size
-                if (pod.notifyNewEpisodes) {
-                    val newest = prepared.maxByOrNull { it.publishedAt }
-                    if (newest != null) {
-                        alerts.add(
-                            NewEpisodeAlert(
-                                podcastId = pod.id,
-                                podcastTitle = pod.title,
-                                episodeTitle = newest.title,
-                                episodeId = newest.id
-                            )
+            }.awaitAll()
+        }
+
+        return feedRefreshMutex.withLock {
+            val existingEpisodes = dao.getAllEpisodes().first()
+            val existingByPodcast = existingEpisodes.groupBy { it.podcastId }
+            val existingIdsGlobal = existingEpisodes.map { it.id }.toHashSet()
+            val existingQueue = dao.getUpNextEpisodes().first()
+            var minOrder = existingQueue.minOfOrNull { it.upNextOrder } ?: 0
+            var maxOrder = existingQueue.maxOfOrNull { it.upNextOrder } ?: 0
+            var addedCount = 0
+            val alerts = mutableListOf<NewEpisodeAlert>()
+
+            for ((pod, parsed) in fetchedFeeds) {
+                val (fetchedPod, fetchedEpisodes) = parsed ?: continue
+                if (fetchedEpisodes.isEmpty()) continue
+
+                val existingForPod = existingByPodcast[pod.id].orEmpty()
+                val (newEps, matchedPairs) = selectNewFeedEpisodesForPodcast(
+                    podcastId = pod.id,
+                    existingForPodcast = existingForPod,
+                    incomingFromFeed = fetchedEpisodes
+                )
+                for ((matchedExisting, raw) in matchedPairs) {
+                    // Heal missing/corrupted metadata from live RSS feed without altering played status
+                    val needsDuration = matchedExisting.durationMs <= 5_000L && raw.durationMs > matchedExisting.durationMs
+                    val needsPublishedAt = matchedExisting.publishedAt <= 0L && raw.publishedAt > 0L
+                    val needsArt = (matchedExisting.artworkUrl.isBlank() || matchedExisting.artworkUrl.startsWith("drawable://")) &&
+                        raw.artworkUrl.startsWith("http", ignoreCase = true)
+                    val needsNotes = matchedExisting.descriptionHtml.isBlank() && raw.descriptionHtml.isNotBlank()
+                    if (needsDuration || needsPublishedAt || needsArt || needsNotes) {
+                        val newDuration = if (needsDuration) raw.durationMs else matchedExisting.durationMs
+                        val newPublishedAt = if (needsPublishedAt) raw.publishedAt else matchedExisting.publishedAt
+                        val newArtwork = if (needsArt) raw.artworkUrl else matchedExisting.artworkUrl
+                        val newNotes = if (needsNotes) raw.descriptionHtml else matchedExisting.descriptionHtml
+                        dao.healEpisodeMetadata(
+                            episodeId = matchedExisting.id,
+                            durationMs = newDuration,
+                            publishedAt = newPublishedAt,
+                            artworkUrl = newArtwork,
+                            descriptionHtml = newNotes
                         )
                     }
                 }
+
+                // Clean up synthetic OPML / fallback placeholders once real episodes exist
+                existingForPod.filter {
+                    (it.id.startsWith("opml_ep_") || it.audioUrl.contains("exoplayer-test-media", ignoreCase = true)) &&
+                        !it.isDownloaded &&
+                        !it.inUpNext &&
+                        !it.isPlayed &&
+                        !it.isStarred
+                }.forEach { placeholder ->
+                    dao.deleteEpisodeById(placeholder.id)
+                }
+
+                if (newEps.isNotEmpty()) {
+                    val mode = AutoQueueMode.entries.find { it.name == pod.autoQueueMode } ?: AutoQueueMode.OFF
+                    val autoQueueCutoffMs = System.currentTimeMillis() - 14L * 24L * 3_600_000L
+                    val prepared = newEps.map { raw ->
+                        val safeId = if (raw.id in existingIdsGlobal) "${pod.id}_${raw.id}" else raw.id
+                        existingIdsGlobal.add(safeId)
+                        val eligibleForAutoQueue = raw.publishedAt <= 0L || raw.publishedAt >= autoQueueCutoffMs
+                        val resolvedPodTitle = pod.title.ifBlank { fetchedPod.title }
+                        when {
+                            mode == AutoQueueMode.BEGINNING && eligibleForAutoQueue ->
+                                raw.copy(id = safeId, podcastId = pod.id, podcastTitle = resolvedPodTitle, inUpNext = true, upNextOrder = --minOrder)
+                            mode == AutoQueueMode.END && eligibleForAutoQueue ->
+                                raw.copy(id = safeId, podcastId = pod.id, podcastTitle = resolvedPodTitle, inUpNext = true, upNextOrder = ++maxOrder)
+                            else ->
+                                raw.copy(id = safeId, podcastId = pod.id, podcastTitle = resolvedPodTitle)
+                        }
+                    }
+                    dao.insertEpisodes(prepared)
+                    addedCount += prepared.size
+                    if (pod.notifyNewEpisodes) {
+                        val newest = prepared.maxByOrNull { it.publishedAt }
+                        if (newest != null) {
+                            alerts.add(
+                                NewEpisodeAlert(
+                                    podcastId = pod.id,
+                                    podcastTitle = pod.title.ifBlank { fetchedPod.title },
+                                    episodeTitle = newest.title,
+                                    episodeId = newest.id
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val healedTitle = if (pod.title.isBlank() || pod.title.startsWith("http", ignoreCase = true) || pod.title == "Migrated Podcast") {
+                    fetchedPod.title.ifBlank { pod.title }
+                } else {
+                    pod.title
+                }
+                val healedAuthor = if (pod.author.isBlank() || pod.author in listOf("Imported via OPML", "Direct RSS Feed", "Independent Creator", "Podcast Publisher")) {
+                    fetchedPod.author.ifBlank { pod.author }
+                } else {
+                    pod.author
+                }
+                val healedDesc = if (pod.description.isBlank() || pod.description.startsWith("Imported from OPML") || pod.description.startsWith("Subscribed via")) {
+                    fetchedPod.description.ifBlank { pod.description }
+                } else {
+                    pod.description
+                }
+                val healedArt = if (!pod.artworkUrl.startsWith("http", ignoreCase = true) && fetchedPod.artworkUrl.startsWith("http", ignoreCase = true)) {
+                    fetchedPod.artworkUrl
+                } else {
+                    pod.artworkUrl
+                }
+                val healedFeedUrl = if (fetchedPod.feedUrl.isNotBlank() && !fetchedPod.feedUrl.equals(pod.feedUrl, ignoreCase = true)) {
+                    fetchedPod.feedUrl
+                } else {
+                    pod.feedUrl
+                }
+                dao.updatePodcast(
+                    pod.copy(
+                        title = healedTitle,
+                        author = healedAuthor,
+                        description = healedDesc,
+                        artworkUrl = healedArt,
+                        feedUrl = healedFeedUrl,
+                        lastSyncedAt = System.currentTimeMillis()
+                    )
+                )
             }
-            dao.updatePodcast(pod.copy(lastSyncedAt = System.currentTimeMillis()))
+            addedCount to alerts
         }
-        return addedCount to alerts
     }
 
     suspend fun enforceAutoDownloadRules(

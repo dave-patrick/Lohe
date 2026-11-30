@@ -5,6 +5,7 @@ import com.example.data.local.ListeningHistoryRange
 import com.example.data.network.RssAndOpmlParser
 import com.example.ui.components.formatCompactCount
 import com.example.ui.components.formatCompactMinutes
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -626,6 +627,184 @@ class HomeCardsAndFeedSyncTest {
             )
             assertEquals("Only the genuinely new Episode 1001 should be added", listOf("ep_new_1001"), newEps.map { it.id })
             assertEquals("Existing Episode 1000 should match despite https/query-param differences", 1, matchedPairs.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun rssAndAtomParser_handlesNestedXmlTags_bom_namedTzAndIsoDates_withoutAborting() {
+        val atomAndNestedRss = "\uFEFF" + """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+                <title>Real Atom Show</title>
+                <author><name>Jane Host</name><email>jane@example.com</email></author>
+                <image><title>Image Caption Should Not Clobber Show Title</title><url>https://cdn.example.com/art.jpg</url></image>
+                <entry>
+                    <title>Atom Episode 1</title>
+                    <id>atom-ep-1</id>
+                    <published>2026-11-28T15:30:00-05:00</published>
+                    <link rel="enclosure" href="https://cdn.example.com/ep1.mp3" type="audio/mpeg" />
+                    <summary><p>Nested <b>HTML</b> summary without CDATA</p></summary>
+                </entry>
+                <entry>
+                    <title>MediaRSS Episode 2</title>
+                    <id>atom-ep-2</id>
+                    <pubDate>Thu, 26 Nov 2026 12:00:00 GMT</pubDate>
+                    <media:content url="https://cdn.example.com/ep2.m4a" medium="audio" />
+                    <media:thumbnail url="https://cdn.example.com/ep2.jpg" />
+                </entry>
+                <entry>
+                    <title>Undated Episode 3</title>
+                    <id>atom-ep-3</id>
+                    <pubDate>not-a-valid-date</pubDate>
+                    <enclosure url="https://cdn.example.com/ep3.mp3" type="audio/mpeg" />
+                </entry>
+            </feed>
+        """.trimIndent()
+
+        val parser = RssAndOpmlParser()
+        val (pod, eps) = parser.parseRssFeedXml(
+            xmlContent = atomAndNestedRss,
+            feedUrl = "https://example.com/atom.xml",
+            insertPlaceholderIfEmpty = false
+        )
+        assertEquals("Real Atom Show", pod.title)
+        assertEquals("https://cdn.example.com/art.jpg", pod.artworkUrl)
+        assertEquals("All 3 episodes should parse despite nested tags & BOM", 3, eps.size)
+        assertEquals("https://cdn.example.com/ep1.mp3", eps[0].audioUrl)
+        assertTrue("ISO-8601 offset date must parse cleanly", eps[0].publishedAt > 1_700_000_000_000L)
+        assertEquals("https://cdn.example.com/ep2.m4a", eps[1].audioUrl)
+        assertEquals("https://cdn.example.com/ep2.jpg", eps[1].artworkUrl)
+        assertTrue("Named GMT timezone pubDate must parse cleanly", eps[1].publishedAt > 1_700_000_000_000L)
+        assertEquals("Invalid dates must return 0L rather than poisoning with current time", 0L, eps[2].publishedAt)
+    }
+
+    @Test
+    fun repositoryRefresh_healsOpmlMetadata_removesPlaceholder_updatesRedirect_andRespectsStaleThreshold() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.LoheDatabase::class.java
+        ).allowMainThreadQueries().build()
+
+        val feedXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+                <channel>
+                    <title>Science Weekly</title>
+                    <itunes:author>Dr. Ada</itunes:author>
+                    <description>Weekly science updates.</description>
+                    <itunes:image href="https://cdn.example.com/science-art.png" />
+                    <item>
+                        <title>Brand New Discovery</title>
+                        <guid>sci-ep-2</guid>
+                        <pubDate>Sat, 29 Nov 2026 10:00:00 +0000</pubDate>
+                        <enclosure url="https://cdn.example.com/sci2.mp3" type="audio/mpeg" />
+                        <itunes:duration>1845.5</itunes:duration>
+                    </item>
+                </channel>
+            </rss>
+        """.trimIndent()
+
+        var requestedUrls = mutableListOf<String>()
+        val okClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                requestedUrls.add(req.url.toString())
+                if (req.url.toString() == "https://old.example.com/rss") {
+                    val redirectPrior = okhttp3.Response.Builder()
+                        .request(req)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(301)
+                        .message("Moved Permanently")
+                        .build()
+                    val finalReq = req.newBuilder().url("https://new.example.com/rss").build()
+                    okhttp3.Response.Builder()
+                        .request(finalReq)
+                        .priorResponse(redirectPrior)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(
+                            okhttp3.ResponseBody.create(
+                                null,
+                                feedXml
+                            )
+                        )
+                        .build()
+                } else {
+                    okhttp3.Response.Builder()
+                        .request(req)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(okhttp3.ResponseBody.create(null, feedXml))
+                        .build()
+                }
+            }
+            .build()
+
+        try {
+            val parser = RssAndOpmlParser(httpClient = okClient)
+            val repo = com.example.data.repository.LoheRepository(db.loheDao(), parser = parser)
+            kotlinx.coroutines.runBlocking {
+                val now = System.currentTimeMillis()
+                db.loheDao().insertPodcast(
+                    com.example.data.local.PodcastEntity(
+                        id = "opml_sci",
+                        title = "Science Weekly",
+                        author = "Imported via OPML",
+                        description = "Imported from OPML (https://old.example.com/rss)",
+                        feedUrl = "https://old.example.com/rss",
+                        artworkUrl = "drawable://lohe_logo_square",
+                        category = "Imported",
+                        isSubscribed = true,
+                        lastSyncedAt = now - 3_600_000L
+                    )
+                )
+                db.loheDao().insertPodcast(
+                    com.example.data.local.PodcastEntity(
+                        id = "fresh_pod",
+                        title = "Fresh Show",
+                        author = "Host",
+                        description = "Fresh",
+                        feedUrl = "https://fresh.example.com/rss",
+                        artworkUrl = "",
+                        category = "Tech",
+                        isSubscribed = true,
+                        lastSyncedAt = now
+                    )
+                )
+                db.loheDao().insertEpisode(
+                    com.example.data.local.EpisodeEntity(
+                        id = "opml_ep_123",
+                        podcastId = "opml_sci",
+                        podcastTitle = "Science Weekly",
+                        title = "Science Weekly — Latest Episode",
+                        descriptionHtml = "",
+                        audioUrl = "https://storage.googleapis.com/exoplayer-test-media-0/play.mp3",
+                        artworkUrl = "",
+                        publishedAt = now - 3_600_000L,
+                        durationMs = 59_000L
+                    )
+                )
+
+                val (added, alerts) = repo.refreshStaleSubscribedFeedsWithAlerts(staleAfterMs = 20L * 60_000L)
+                assertEquals(1, added)
+                assertEquals(1, alerts.size)
+                assertEquals("Should only fetch stale OPML show, skipping fresh show", listOf("https://old.example.com/rss"), requestedUrls)
+
+                val updatedPod = db.loheDao().getPodcastById("opml_sci")!!
+                assertEquals("Dr. Ada", updatedPod.author)
+                assertEquals("Weekly science updates.", updatedPod.description)
+                assertEquals("https://cdn.example.com/science-art.png", updatedPod.artworkUrl)
+                assertEquals("https://new.example.com/rss", updatedPod.feedUrl)
+
+                val sciEps = db.loheDao().getAllEpisodes().first().filter { it.podcastId == "opml_sci" }
+                assertEquals("OPML placeholder should be removed and real episode inserted", listOf("Brand New Discovery"), sciEps.map { it.title })
+                assertEquals(1_845_500L, sciEps.single().durationMs)
+            }
         } finally {
             db.close()
         }

@@ -202,6 +202,11 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
     private val _isDiscoverSearching = MutableStateFlow(false)
     val isDiscoverSearching: StateFlow<Boolean> = _isDiscoverSearching.asStateFlow()
 
+    private val _isRefreshingFeeds = MutableStateFlow(false)
+    val isRefreshingFeeds: StateFlow<Boolean> = _isRefreshingFeeds.asStateFlow()
+
+    private var lastAutoRefreshAttemptMs = 0L
+
     private val _previewTargetItem = MutableStateFlow<DiscoverCatalogItem?>(null)
     val previewTargetItem: StateFlow<DiscoverCatalogItem?> = _previewTargetItem.asStateFlow()
 
@@ -360,19 +365,35 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
                 }
         }
 
-        // Keep player controller audio, shake-to-extend, & periodic sync aligned with preferences
+        // Keep periodic background RSS sync aligned strictly with sync policy preferences
+        viewModelScope.launch {
+            settingsState
+                .map { it.backgroundSyncEnabled to it.backgroundSyncIntervalHours }
+                .distinctUntilChanged()
+                .collectLatest { (enabled, intervalHours) ->
+                    withContext(Dispatchers.IO) {
+                        proFeatures.schedulePeriodicSync(
+                            context = getApplication(),
+                            intervalHours = intervalHours,
+                            wifiOnly = false,
+                            enabled = enabled
+                        )
+                    }
+                }
+        }
+
+        // Automatically refresh stale feeds on startup
+        viewModelScope.launch {
+            refreshStaleFeedsIfNeeded()
+        }
+
+        // Keep player controller audio & shake-to-extend aligned with preferences
         viewModelScope.launch {
             combine(settingsState, subscribedPodcasts) { prefs, pods -> prefs to pods }
                 .collectLatest { (prefs, pods) ->
                     playerController.configureShakeToExtend(prefs.sleepShakeToExtendEnabled) { updatedSec ->
                         postStatusMessage("Sleep timer extended +5m (${updatedSec / 60}m left)")
                     }
-                    proFeatures.schedulePeriodicSync(
-                        context = getApplication(),
-                        intervalHours = prefs.backgroundSyncIntervalHours,
-                        wifiOnly = prefs.autoDownloadWifi,
-                        enabled = prefs.backgroundSyncEnabled
-                    )
                     val currentPod = playbackState.value.currentEpisode?.let { ep ->
                         pods.find { it.id == ep.podcastId }
                     }
@@ -989,11 +1010,63 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSubscribedFeedsNow() {
         viewModelScope.launch {
-            postStatusMessage("Checking subscribed RSS feeds for new episodes...")
-            val (added, alerts) = repository.refreshAllSubscribedFeedsWithAlerts()
-            if (settingsState.value.newEpisodeNotificationsEnabled && alerts.isNotEmpty()) {
-                LoheNotificationHelper.postNewEpisodesSummary(getApplication(), alerts)
+            runFeedRefresh(showStartBanner = true, staleAfterMs = null)
+        }
+    }
+
+    fun refreshStaleFeedsIfNeeded(
+        staleAfterMs: Long = 20L * 60_000L,
+        minCooldownMs: Long = 10L * 60_000L
+    ) {
+        if (!settingsState.value.backgroundSyncEnabled) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoRefreshAttemptMs < minCooldownMs || _isRefreshingFeeds.value) return
+        lastAutoRefreshAttemptMs = now
+        viewModelScope.launch {
+            runFeedRefresh(showStartBanner = false, staleAfterMs = staleAfterMs)
+        }
+    }
+
+    fun refreshSinglePodcast(podcast: PodcastEntity) {
+        viewModelScope.launch {
+            _isRefreshingFeeds.value = true
+            try {
+                postStatusMessage("Updating ${podcast.title}...")
+                val (added, alerts) = repository.refreshPodcastFeed(podcast.id)
+                handlePostFeedRefresh(added, alerts, quietIfNoneAdded = false, showName = podcast.title)
+            } finally {
+                _isRefreshingFeeds.value = false
             }
+        }
+    }
+
+    private suspend fun runFeedRefresh(showStartBanner: Boolean, staleAfterMs: Long?) {
+        _isRefreshingFeeds.value = true
+        try {
+            if (showStartBanner) {
+                postStatusMessage("Checking subscribed RSS feeds for new episodes...")
+            }
+            val (added, alerts) = if (staleAfterMs != null) {
+                repository.refreshStaleSubscribedFeedsWithAlerts(staleAfterMs)
+            } else {
+                repository.refreshAllSubscribedFeedsWithAlerts()
+            }
+            handlePostFeedRefresh(added, alerts, quietIfNoneAdded = !showStartBanner, showName = null)
+        } finally {
+            _isRefreshingFeeds.value = false
+        }
+    }
+
+    private suspend fun handlePostFeedRefresh(
+        added: Int,
+        alerts: List<com.example.notifications.NewEpisodeAlert>,
+        quietIfNoneAdded: Boolean,
+        showName: String?
+    ) {
+        if (settingsState.value.newEpisodeNotificationsEnabled && alerts.isNotEmpty()) {
+            LoheNotificationHelper.postNewEpisodesSummary(getApplication(), alerts)
+        }
+        if (added > 0 || !quietIfNoneAdded) {
             repository.cleanupPlayedAndOversizeDownloads(
                 autoDeletePolicy = settingsState.value.autoDeletePlayedPolicy,
                 maxCacheMb = settingsState.value.maxCacheSizeMb
@@ -1003,10 +1076,13 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
                 autoDownloadUpNext = settingsState.value.autoDownloadUpNext,
                 queueDepth = settingsState.value.autoDownloadQueueDepth
             )
-            postStatusMessage(
-                if (added > 0) "Synced feeds • $added new episode(s) added"
-                else "All subscribed feeds are up to date"
-            )
+        }
+        if (added > 0) {
+            val prefix = if (showName != null) "Updated $showName" else "Synced feeds"
+            postStatusMessage("$prefix • $added new episode(s) added")
+        } else if (!quietIfNoneAdded) {
+            val msg = if (showName != null) "$showName is up to date" else "All subscribed feeds are up to date"
+            postStatusMessage(msg)
         }
     }
 
@@ -1218,6 +1294,9 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { summary ->
                 _lastImportSummary.value = summary
                 postStatusMessage(summary.toDisplayBanner())
+                if (summary.showsAdded > 0) {
+                    runFeedRefresh(showStartBanner = false, staleAfterMs = null)
+                }
             }.onFailure { err ->
                 _importProgressState.value = ImportProgressState(isImporting = false)
                 postStatusMessage("Import failed: ${err.localizedMessage ?: "Unsupported file"}")

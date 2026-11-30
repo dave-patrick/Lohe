@@ -17,7 +17,15 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -37,9 +45,10 @@ data class ParsedLibraryBackup(
 
 class RssAndOpmlParser(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 ) {
 
@@ -490,18 +499,63 @@ class RssAndOpmlParser(
         fallbackTitle: String = "Podcast Feed",
         category: String = "Podcasts",
         fallbackArtUrl: String = "",
-        maxEpisodes: Int = 0 // 0 or negative = sync all episodes in feed
+        maxEpisodes: Int = 0, // 0 or negative = sync all episodes in feed
+        insertPlaceholderIfEmpty: Boolean = true
     ): Pair<PodcastEntity, List<EpisodeEntity>>? = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder()
-                .url(feedUrl)
-                .header("User-Agent", "Lohe/0.12.0 (Android; +https://lohe.app)")
-                .build()
-            val xml = httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                response.body?.string() ?: return@withContext null
+            val userAgents = listOf(
+                "Lohe/0.12.0 (Android; +https://lohe.app)",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) LohePodcasts/1.0"
+            )
+            var xmlBody: String? = null
+            var permanentRedirectUrl: String? = null
+            for ((idx, ua) in userAgents.withIndex()) {
+                val request = Request.Builder()
+                    .url(feedUrl)
+                    .header("User-Agent", ua)
+                    .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
+                    .build()
+                var retryWithFallbackUa = false
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        var prior = response.priorResponse
+                        var hadPermanentRedirect = false
+                        while (prior != null) {
+                            if (prior.code == 301 || prior.code == 308) {
+                                hadPermanentRedirect = true
+                                break
+                            }
+                            prior = prior.priorResponse
+                        }
+                        if (hadPermanentRedirect) {
+                            val finalUrl = response.request.url.toString()
+                            if (finalUrl.isNotBlank() && !finalUrl.equals(feedUrl, ignoreCase = true)) {
+                                permanentRedirectUrl = finalUrl
+                            }
+                        }
+                        xmlBody = response.body?.string()
+                    } else if (idx == 0 && (response.code == 403 || response.code == 406 || response.code == 429)) {
+                        retryWithFallbackUa = true
+                    }
+                }
+                if (xmlBody != null || !retryWithFallbackUa) break
             }
-            parseRssFeedXml(xml, feedUrl, fallbackTitle, category, fallbackArtUrl, maxEpisodes)
+            val xml = xmlBody ?: return@withContext null
+            val parsed = parseRssFeedXml(
+                xmlContent = xml,
+                feedUrl = feedUrl,
+                fallbackTitle = fallbackTitle,
+                category = category,
+                fallbackArtUrl = fallbackArtUrl,
+                maxEpisodes = maxEpisodes,
+                insertPlaceholderIfEmpty = insertPlaceholderIfEmpty
+            )
+            val resolvedFeed = permanentRedirectUrl
+            if (resolvedFeed != null) {
+                parsed.first.copy(feedUrl = resolvedFeed) to parsed.second
+            } else {
+                parsed
+            }
         } catch (_: Exception) {
             null
         }
@@ -513,7 +567,8 @@ class RssAndOpmlParser(
         fallbackTitle: String = "Subscribed Show",
         category: String = "Podcasts",
         fallbackArtUrl: String = "",
-        maxEpisodes: Int = 0 // 0 or negative = parse all episodes in feed
+        maxEpisodes: Int = 0, // 0 or negative = parse all episodes in feed
+        insertPlaceholderIfEmpty: Boolean = true
     ): Pair<PodcastEntity, List<EpisodeEntity>> {
         val podcastId = "pod_${feedUrl.trim().lowercase().hashCode()}"
         var channelTitle = fallbackTitle
@@ -522,18 +577,27 @@ class RssAndOpmlParser(
         var channelArt = fallbackArtUrl
 
         val episodes = mutableListOf<EpisodeEntity>()
+        val cleanedXml = xmlContent
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            .let { raw ->
+                val tagStart = raw.indexOf('<')
+                if (tagStart > 0) raw.substring(tagStart) else raw
+            }
 
         try {
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-            parser.setInput(StringReader(xmlContent.trim()))
+            parser.setInput(StringReader(cleanedXml))
 
             var inItem = false
+            var inImage = false
+            var inOwner = false
             var itemTitle = ""
             var itemDesc = ""
             var itemAudioUrl = ""
+            var itemEnclosureIsAudio = false
             var itemArtUrl = ""
-            var itemPubDate = System.currentTimeMillis()
+            var itemPubDate = 0L
             var itemDurationMs = 1_500_000L
             var itemGuid = ""
             var itemChaptersUrl = ""
@@ -544,14 +608,17 @@ class RssAndOpmlParser(
             while (eventType != XmlPullParser.END_DOCUMENT) {
                 when (eventType) {
                     XmlPullParser.START_TAG -> {
-                        val name = parser.name.lowercase(Locale.ROOT)
+                        val name = parser.name?.lowercase(Locale.ROOT).orEmpty()
                         if (name == "item" || name == "entry") {
                             inItem = true
+                            inImage = false
+                            inOwner = false
                             itemTitle = ""
                             itemDesc = ""
                             itemAudioUrl = ""
+                            itemEnclosureIsAudio = false
                             itemArtUrl = ""
-                            itemPubDate = System.currentTimeMillis() - (episodes.size * 86_400_000L)
+                            itemPubDate = 0L
                             itemDurationMs = 1_500_000L
                             itemGuid = ""
                             itemChaptersUrl = ""
@@ -559,46 +626,100 @@ class RssAndOpmlParser(
                             itemTranscriptMime = ""
                         } else if (!inItem) {
                             when (name) {
-                                "title" -> {
-                                    val t = parser.nextText().trim()
+                                "image" -> inImage = true
+                                "itunes:owner" -> inOwner = true
+                                "url" -> if (inImage) {
+                                    val u = readElementTextSafely(parser)
+                                    if (channelArt.isBlank() && u.startsWith("http", ignoreCase = true)) {
+                                        channelArt = u
+                                    }
+                                }
+                                "logo", "icon" -> if (!inImage && !inOwner) {
+                                    val u = readElementTextSafely(parser)
+                                    if (channelArt.isBlank() && u.startsWith("http", ignoreCase = true)) {
+                                        channelArt = u
+                                    }
+                                }
+                                "title" -> if (!inImage && !inOwner) {
+                                    val t = readElementTextSafely(parser)
                                     if (t.isNotBlank()) channelTitle = t
                                 }
-                                "description", "itunes:summary", "subtitle" -> {
-                                    val d = parser.nextText().trim()
+                                "description", "itunes:summary", "subtitle" -> if (!inImage && !inOwner) {
+                                    val d = readElementTextSafely(parser)
                                     if (d.isNotBlank()) channelDesc = d
                                 }
-                                "itunes:author", "author", "managingeditor" -> {
-                                    val a = parser.nextText().trim()
+                                "itunes:author", "author", "managingeditor" -> if (!inImage && !inOwner) {
+                                    val a = readElementTextSafely(parser)
                                     if (a.isNotBlank()) channelAuthor = a
                                 }
                                 "itunes:image" -> {
                                     val href = parser.getAttributeValue(null, "href")
-                                    if (!href.isNullOrBlank()) channelArt = href
+                                    if (!href.isNullOrBlank()) channelArt = href.trim()
                                 }
                             }
                         } else {
                             when (name) {
-                                "title" -> itemTitle = parser.nextText().trim()
-                                "description", "content:encoded", "itunes:summary", "summary" -> {
-                                    val text = parser.nextText().trim()
+                                "title" -> itemTitle = readElementTextSafely(parser)
+                                "description", "content:encoded", "itunes:summary", "summary", "content" -> {
+                                    val text = readElementTextSafely(parser)
                                     if (text.length > itemDesc.length) itemDesc = text
                                 }
                                 "enclosure" -> {
-                                    val url = parser.getAttributeValue(null, "url")
-                                    if (!url.isNullOrBlank()) itemAudioUrl = url.trim()
+                                    val url = parser.getAttributeValue(null, "url")?.trim().orEmpty()
+                                    val mime = parser.getAttributeValue(null, "type").orEmpty()
+                                    val isAudio = mime.isBlank() || mime.startsWith("audio/", ignoreCase = true)
+                                    if (url.isNotBlank() && (itemAudioUrl.isBlank() || (isAudio && !itemEnclosureIsAudio))) {
+                                        itemAudioUrl = url
+                                        itemEnclosureIsAudio = isAudio
+                                    }
+                                }
+                                "link" -> {
+                                    val rel = parser.getAttributeValue(null, "rel").orEmpty()
+                                    val mime = parser.getAttributeValue(null, "type").orEmpty()
+                                    val href = parser.getAttributeValue(null, "href")?.trim().orEmpty()
+                                    val looksLikeAudioHref = href.endsWith(".mp3", ignoreCase = true) ||
+                                        href.endsWith(".m4a", ignoreCase = true) ||
+                                        href.endsWith(".aac", ignoreCase = true) ||
+                                        href.endsWith(".ogg", ignoreCase = true) ||
+                                        href.endsWith(".opus", ignoreCase = true)
+                                    val isEnclosureLink = rel.equals("enclosure", ignoreCase = true) ||
+                                        mime.startsWith("audio/", ignoreCase = true) ||
+                                        looksLikeAudioHref
+                                    if (href.isNotBlank() && isEnclosureLink && itemAudioUrl.isBlank()) {
+                                        itemAudioUrl = href
+                                        itemEnclosureIsAudio = true
+                                    }
+                                }
+                                "media:content" -> {
+                                    val url = parser.getAttributeValue(null, "url")?.trim().orEmpty()
+                                    val mime = parser.getAttributeValue(null, "type").orEmpty()
+                                    val medium = parser.getAttributeValue(null, "medium").orEmpty()
+                                    val isAudio = medium.equals("audio", ignoreCase = true) ||
+                                        mime.startsWith("audio/", ignoreCase = true)
+                                    if (url.isNotBlank() && (itemAudioUrl.isBlank() || (isAudio && !itemEnclosureIsAudio))) {
+                                        itemAudioUrl = url
+                                        itemEnclosureIsAudio = isAudio
+                                    }
+                                }
+                                "media:thumbnail", "media:image" -> {
+                                    val url = parser.getAttributeValue(null, "url")?.trim().orEmpty()
+                                    if (url.isNotBlank() && itemArtUrl.isBlank()) itemArtUrl = url
                                 }
                                 "itunes:image" -> {
                                     val href = parser.getAttributeValue(null, "href")
                                     if (!href.isNullOrBlank()) itemArtUrl = href.trim()
                                 }
                                 "itunes:duration" -> {
-                                    itemDurationMs = parseDurationToMs(parser.nextText().trim())
+                                    itemDurationMs = parseDurationToMs(readElementTextSafely(parser))
                                 }
-                                "pubdate", "published" -> {
-                                    itemPubDate = parseRfc822Date(parser.nextText().trim())
+                                "pubdate", "published", "dc:date" -> {
+                                    parseFeedDateOrNull(readElementTextSafely(parser))?.let { itemPubDate = it }
+                                }
+                                "updated" -> if (itemPubDate <= 0L) {
+                                    parseFeedDateOrNull(readElementTextSafely(parser))?.let { itemPubDate = it }
                                 }
                                 "guid", "id" -> {
-                                    itemGuid = parser.nextText().trim()
+                                    itemGuid = readElementTextSafely(parser)
                                 }
                                 "podcast:chapters" -> {
                                     val url = parser.getAttributeValue(null, "url")
@@ -618,11 +739,15 @@ class RssAndOpmlParser(
                     }
 
                     XmlPullParser.END_TAG -> {
-                        val name = parser.name.lowercase(Locale.ROOT)
-                        if ((name == "item" || name == "entry") && inItem) {
+                        val name = parser.name?.lowercase(Locale.ROOT).orEmpty()
+                        if (!inItem) {
+                            if (name == "image") inImage = false
+                            if (name == "itunes:owner") inOwner = false
+                        } else if (name == "item" || name == "entry") {
                             inItem = false
                             val withinLimit = maxEpisodes <= 0 || episodes.size < maxEpisodes
-                            if (itemTitle.isNotBlank() && withinLimit) {
+                            val hasPlayableAudioOrPlaceholder = itemAudioUrl.isNotBlank() || insertPlaceholderIfEmpty
+                            if (itemTitle.isNotBlank() && withinLimit && hasPlayableAudioOrPlaceholder) {
                                 val epId = "ep_${(itemGuid.ifBlank { "$feedUrl#$itemTitle" }).hashCode()}"
                                 episodes.add(
                                     EpisodeEntity(
@@ -666,7 +791,7 @@ class RssAndOpmlParser(
             isSubscribed = true
         )
 
-        if (episodes.isEmpty()) {
+        if (episodes.isEmpty() && insertPlaceholderIfEmpty) {
             episodes.add(
                 EpisodeEntity(
                     id = "ep_${podcastId}_latest",
@@ -685,6 +810,32 @@ class RssAndOpmlParser(
         return podcast to episodes
     }
 
+    private fun readElementTextSafely(parser: XmlPullParser): String {
+        val sb = StringBuilder()
+        var depth = 1
+        while (depth > 0) {
+            when (parser.next()) {
+                XmlPullParser.TEXT, XmlPullParser.CDSECT -> {
+                    val piece = parser.text.orEmpty()
+                    if (piece.isNotBlank()) {
+                        if (sb.isNotEmpty() && !sb.last().isWhitespace() && !piece.first().isWhitespace()) {
+                            sb.append(' ')
+                        }
+                        sb.append(piece)
+                    }
+                }
+                XmlPullParser.START_TAG -> {
+                    depth++
+                    val tag = parser.name?.lowercase(Locale.ROOT).orEmpty()
+                    if (tag == "br" || tag == "p") sb.append('\n')
+                }
+                XmlPullParser.END_TAG -> depth--
+                XmlPullParser.END_DOCUMENT -> break
+            }
+        }
+        return sb.toString().trim()
+    }
+
     suspend fun fetchChaptersJson(chaptersUrl: String): String? =
         PodcastingChaptersAndTranscripts.fetchTextUrl(httpClient, chaptersUrl)
 
@@ -692,31 +843,68 @@ class RssAndOpmlParser(
         PodcastingChaptersAndTranscripts.fetchTextUrl(httpClient, transcriptUrl)
 
     private fun parseDurationToMs(raw: String): Long {
-        if (raw.isBlank()) return 1_200_000L
-        val parts = raw.split(":").mapNotNull { it.trim().toLongOrNull() }
+        val clean = raw.trim()
+        if (clean.isBlank()) return 1_200_000L
+        if (!clean.contains(":")) {
+            val sec = clean.toDoubleOrNull() ?: return 1_200_000L
+            return (sec * 1000.0).toLong().coerceAtLeast(30_000L)
+        }
+        val parts = clean.split(":").mapNotNull { it.trim().toDoubleOrNull() }
         return when (parts.size) {
-            3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000L
-            2 -> (parts[0] * 60 + parts[1]) * 1000L
-            1 -> parts[0] * 1000L
+            3 -> ((parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]) * 1000.0).toLong()
+            2 -> ((parts[0] * 60.0 + parts[1]) * 1000.0).toLong()
+            1 -> (parts[0] * 1000.0).toLong()
             else -> 1_200_000L
         }.coerceAtLeast(30_000L)
     }
 
-    private fun parseRfc822Date(raw: String): Long {
+    private fun parseFeedDateOrNull(raw: String): Long? {
+        val clean = raw.trim()
+        if (clean.isBlank()) return null
+
+        runCatching {
+            return ZonedDateTime.parse(clean, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+        }
+        runCatching {
+            return OffsetDateTime.parse(clean).toInstant().toEpochMilli()
+        }
+        runCatching {
+            return Instant.parse(clean).toEpochMilli()
+        }
+        runCatching {
+            return LocalDateTime.parse(clean).toInstant(ZoneOffset.UTC).toEpochMilli()
+        }
+        runCatching {
+            return LocalDate.parse(clean).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+
         val formats = listOf(
             "EEE, dd MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm:ss Z",
+            "EEE, dd MMM yyyy HH:mm:ss z",
+            "EEE, d MMM yyyy HH:mm:ss z",
             "EEE, dd MMM yyyy HH:mm Z",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            "EEE, dd MMM yyyy HH:mm z",
+            "dd MMM yyyy HH:mm:ss Z",
+            "dd MMM yyyy HH:mm:ss z",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd"
         )
         for (pattern in formats) {
             try {
-                val sdf = SimpleDateFormat(pattern, Locale.US)
-                val parsed = sdf.parse(raw)
+                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val parsed = sdf.parse(clean)
                 if (parsed != null) return parsed.time
             } catch (_: Exception) {
             }
         }
-        return System.currentTimeMillis()
+        return null
     }
 
     private fun escapeXml(input: String): String =

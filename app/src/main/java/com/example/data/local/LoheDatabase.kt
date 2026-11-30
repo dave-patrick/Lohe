@@ -42,6 +42,9 @@ interface LoheDao {
     @Query("DELETE FROM episodes WHERE podcastId = :podcastId")
     suspend fun deleteEpisodesByPodcastId(podcastId: String)
 
+    @Query("DELETE FROM episodes WHERE id = :episodeId")
+    suspend fun deleteEpisodeById(episodeId: String)
+
     @Query("SELECT * FROM episodes WHERE isArchived = 0 ORDER BY publishedAt DESC")
     fun getActiveEpisodes(): Flow<List<EpisodeEntity>>
 
