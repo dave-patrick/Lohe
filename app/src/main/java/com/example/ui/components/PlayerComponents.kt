@@ -149,6 +149,7 @@ import com.example.data.local.EpisodeBookmarkEntity
 import com.example.data.local.EpisodeEntity
 import com.example.data.local.LoheUserSettings
 import com.example.data.local.PlaylistEntity
+import com.example.data.local.PodcastEntity
 import com.example.data.network.EpisodeChapter
 import com.example.data.network.PodcastingChaptersAndTranscripts
 import com.example.data.network.TranscriptCue
@@ -670,7 +671,9 @@ fun FullPlayerModalDialog(
     onSetSleepEndOfEpisode: (Boolean) -> Unit = {},
     onToggleSleepShakeExtend: (Boolean) -> Unit = {},
     onSaveBookmark: (String) -> Unit = {},
-    onDeleteBookmark: (String) -> Unit = {}
+    onDeleteBookmark: (String) -> Unit = {},
+    currentPodcast: PodcastEntity? = null,
+    onUpdatePodcastSkips: (introSec: Int, outroSec: Int) -> Unit = { _, _ -> }
 ) {
     val episode = playbackState.currentEpisode ?: return
     val context = LocalContext.current
@@ -995,7 +998,9 @@ fun FullPlayerModalDialog(
                             // Now Playing Settings floating button in lower-right corner of artwork card
                             val hasActiveAudioSetting = playbackState.volumeBoostDb > 0 ||
                                 playbackState.skipSilenceEnabled ||
-                                playbackState.sleepAtEndOfEpisode
+                                playbackState.sleepAtEndOfEpisode ||
+                                (currentPodcast?.skipIntroSec ?: 0) > 0 ||
+                                (currentPodcast?.skipOutroSec ?: 0) > 0
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -2079,7 +2084,133 @@ fun FullPlayerModalDialog(
                     }
                 }
 
+                // 4) Per-podcast skip beginning / end
+                if (currentPodcast != null) {
+                    val skipsActive = currentPodcast.skipIntroSec > 0 || currentPodcast.skipOutroSec > 0
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = LoheBackgroundDark,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (skipsActive) LoheElectricBlue else LoheBorderDark,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .testTag("full_player_podcast_skip_card")
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.SkipNext,
+                                    contentDescription = null,
+                                    tint = LoheCyanAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Skip Intro & Outro",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = LoheTextPrimaryDark
+                                    )
+                                    Text(
+                                        text = "For every episode of ${currentPodcast.title}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LoheTextMutedDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            PlayerSkipSecondsStepper(
+                                label = "Skip from start",
+                                seconds = currentPodcast.skipIntroSec,
+                                tagPrefix = "full_player_skip_intro",
+                                onChange = { onUpdatePodcastSkips(it, currentPodcast.skipOutroSec) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            PlayerSkipSecondsStepper(
+                                label = "Skip from end",
+                                seconds = currentPodcast.skipOutroSec,
+                                tagPrefix = "full_player_skip_outro",
+                                onChange = { onUpdatePodcastSkips(currentPodcast.skipIntroSec, it) }
+                            )
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+/** Formats a skip duration: "Off", "45s", or "1:30". */
+fun formatSkipSecondsLabel(seconds: Int): String = when {
+    seconds <= 0 -> "Off"
+    seconds >= 60 -> "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+    else -> "${seconds}s"
+}
+
+@Composable
+private fun PlayerSkipSecondsStepper(
+    label: String,
+    seconds: Int,
+    tagPrefix: String,
+    onChange: (Int) -> Unit
+) {
+    val step = 5
+    val maxSeconds = 600
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = LoheTextPrimaryDark)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { onChange((seconds - step).coerceAtLeast(0)) },
+                enabled = seconds > 0,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, LoheBorderDark, CircleShape)
+                    .testTag("${tagPrefix}_minus")
+            ) {
+                Icon(
+                    Icons.Filled.Remove,
+                    contentDescription = "$label: decrease by $step seconds",
+                    tint = if (seconds > 0) LoheTextPrimaryDark else LoheTextMutedDark.copy(alpha = 0.5f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = formatSkipSecondsLabel(seconds),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                color = if (seconds > 0) LoheTextPrimaryDark else LoheTextMutedDark,
+                modifier = Modifier
+                    .width(56.dp)
+                    .testTag("${tagPrefix}_value")
+            )
+            IconButton(
+                onClick = { onChange((seconds + step).coerceAtMost(maxSeconds)) },
+                enabled = seconds < maxSeconds,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, LoheBorderDark, CircleShape)
+                    .testTag("${tagPrefix}_plus")
+            ) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = "$label: increase by $step seconds",
+                    tint = if (seconds < maxSeconds) LoheTextPrimaryDark else LoheTextMutedDark.copy(alpha = 0.5f),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

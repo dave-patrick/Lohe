@@ -212,6 +212,13 @@ def write_foss_resources(out):
         light_fg_art = out / "tools/foss-export/assets/foss_launcher_foreground_art.png"
         if light_fg_art.exists():
             shutil.copy2(light_fg_art, out / "app/src/main/res/drawable/ic_launcher_foreground_art.png")
+        assets_dir = out / "tools/foss-export/assets"
+        for mipmap_dir in assets_dir.glob("mipmap-*"):
+            if mipmap_dir.is_dir():
+                dest_dir = out / "app/src/main/res" / mipmap_dir.name
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                for png in mipmap_dir.glob("*.png"):
+                    shutil.copy2(png, dest_dir / png.name)
         patch(
             out / "app/src/main/res/drawable/ic_launcher_background.xml",
             lambda t: sub_once(t, r'android:fillColor="#[0-9A-Fa-f]{6,8}"', 'android:fillColor="#F4F9FF"', "FOSS light icon background"),

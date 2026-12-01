@@ -793,7 +793,12 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
                 onSetSleepEndOfEpisode = viewModel::setSleepAtEndOfEpisode,
                 onToggleSleepShakeExtend = viewModel::setSleepShakeToExtend,
                 onSaveBookmark = viewModel::addBookmarkAtCurrentPosition,
-                onDeleteBookmark = viewModel::deleteBookmark
+                onDeleteBookmark = viewModel::deleteBookmark,
+                currentPodcast = podcasts.find { it.id == playbackState.currentEpisode?.podcastId },
+                onUpdatePodcastSkips = { intro, outro ->
+                    podcasts.find { it.id == playbackState.currentEpisode?.podcastId }
+                        ?.let { viewModel.setPodcastSkips(it, intro, outro) }
+                }
             )
         }
 
