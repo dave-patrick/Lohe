@@ -1,47 +1,43 @@
 # Lohe
 
-<p align="center"><img src="docs/assets/kani.png" alt="Kani, Lohe's blue dragonfly mascot" width="270"></p>
+<p align="center"><img src="docs/assets/feature-graphic.png" alt="Kani, Lohe's blue dragonfly mascot, alongside the LOHE wordmark" width="760"></p>
 
-**ua lohe ʻoe? - Have you heard?**
+**ua lohe ʻoe? — Have you heard?**
 
-Lohe is a podcast player for listening on your own terms. Find the stories, conversations, news, and curious detours you want to hear. Keep your shows and playlists together, shape Up Next, and pick up where you left off.
+Lohe is a podcast player for listening on your own terms. Find the stories, conversations, news, and curious detours you want to hear. Keep your shows and playlists together, shape Up Next, customize the look to fit your style, and pick up right where you left off.
 
-**[Open the Lohe landing page](https://dave-patrick.github.io/Lohe/)** · **[Download the latest signed release](https://github.com/dave-patrick/Lohe/releases/tag/v0.11.1-build-2026.08.11.80)** · **[Getting started](docs/guide.md)**
-
-The current release is **0.11.1 (build 2026.08.11.80)**. The APK is built with the Android `release` variant and is not debuggable.
+**[Open the Lohe landing page](https://dave-patrick.github.io/Lohe/)** · **[Download the latest signed release](https://github.com/dave-patrick/Lohe/releases)** · **[Getting started](docs/guide.md)** · **[Privacy policy](https://dave-patrick.github.io/Lohe/privacy/)**
 
 ## See Lohe
 
-| Kani on the home screen | Settings overview |
-| --- | --- |
-| ![Kani and listening signal on the Lohe home screen](docs/assets/screenshot-home.png) | ![Full Settings screen showing appearance, playback, floating player, archiving, and downloads](docs/assets/screenshot-settings.png) |
+| Home & live signal | Library & shows | Settings overview |
+| --- | --- | --- |
+| ![Lohe home screen with Kani and live audio-reactive audiogram](docs/assets/screenshot-home.png) | ![Lohe library and podcast overview](docs/assets/screenshot-library.png) | ![Settings screen showing appearance, playback, archiving, and downloads](docs/assets/screenshot-settings.png) |
 
 ## Made for the way you listen
 
-- **Discover podcasts** and organize subscribed shows in your library.
-- **Shape Up Next.** Reorder episodes, choose where new episodes go, and configure shows to add new releases automatically.
-- **Pick up where you left off.** Playback continues in the background, with Android media controls and Android Auto media browsing.
-- **Set your playback.** Choose skip intervals and speed, adjust volume boost and voice enhancement, control silence, and set a sleep timer.
-- **Build playlists.** Make your own playlists or use smart lists for played, in-progress, unplayed, downloaded, and new episodes.
-- **Listen offline.** Download episodes and bring subscriptions in or out with OPML.
-- **Keep your history.** Episodes are marked played when finished and leave explicit playlists and Up Next. The Played smart playlist keeps them; downloaded audio follows your archive delay.
-- **Use a floating player** over other apps when you want quick playback controls.
-
-Android Auto exposes media browsing and playback through Android's media browser. Android Automotive OS is a separate integration and still needs verification on a head unit.
-
-## Install the release
-
-Download `Lohe-0.11.1-build-2026.08.11.80-release.apk` from the [latest GitHub release](https://github.com/dave-patrick/Lohe/releases/tag/v0.11.1-build-2026.08.11.80), open it on your Android device, and allow app installs from your browser or file manager if Android asks. Lohe currently distributes its signed Android APK through GitHub; it is not listed on Google Play.
+- **Discover podcasts** and organize subscribed shows in your library with pull-to-refresh feed sync.
+- **Shape Up Next.** Drag to reorder episodes, choose where new episodes go, customize Up Next indicator styles and colors, and configure shows to add new releases automatically.
+- **Pick up where you left off.** Reliable background playback with lock-screen and Bluetooth headset resumption, Android media controls, home-screen widget, and Android Auto media browsing.
+- **Set your playback.** Customize skip intervals, per-show **skip intro / skip outro**, playback speed, volume boost, skip silence, and a shake-to-extend sleep timer.
+- **Make it yours.** Choose Dark or Light theme and pick your **app accent color** from 12 standard presets or the interactive HSV/hex color picker. Watch your Home **Your Signal** audiogram react live to what is playing.
+- **Build playlists.** Create unlimited custom playlists with folders and drag-to-reorder, or use smart lists for **Played**, **In Progress**, **Unplayed**, **Recent Releases**, **Downloaded**, **Starred**, and **Short Episodes**.
+- **Listen offline & sync anywhere.** Download episodes with configurable auto-archive delays, import/export OPML and JSON backups, and sync across devices via Nextcloud/WebDAV or Android SAF cloud folders (OneDrive, Dropbox, Box, pCloud, Syncthing).
 
 ## Free, open source, and Lohe Pro
 
-This repository is the free, open-source edition of Lohe. It has every free feature of the Google Play version. The optional one-time Lohe Pro purchase on Google Play adds the floating player, extra Up Next indicator styles, custom colours and Google Drive sync; those parts are not in this repository.
+- **Lohe (FOSS)** (`com.lohe.app.foss`, this repository) is completely free and open source, with all core features plus direct Nextcloud/WebDAV and SAF cloud sync without proprietary dependencies.
+- **Lohe — Podcast Player** (`com.lohe.app`, currently in Google Play Closed Testing) shares the same core player and offers an optional one-time **Lohe Pro** upgrade that adds the floating cross-app mini-player, Wear OS companion app, extra Up Next indicator styles, custom queue hex colors, and Google Drive AppData sync.
 
-The app code here is exported automatically from the main Lohe codebase by `tools/foss-export`. Please open issues here; code changes to `app/` are made upstream and arrive through the export.
+The app code in this repository is exported from the Play Edition by `tools/foss-export`. Please open issues here; code changes to `app/` are made upstream and arrive through the export.
+
+## Install the release
+
+Download the latest signed APK from [GitHub Releases](https://github.com/dave-patrick/Lohe/releases), open it on your Android device, and allow app installs from your browser or file manager if Android asks.
 
 ## Build from source
 
-Requires JDK 17 and the Android SDK (Gradle downloads the platform it needs once licenses are accepted). Create `local.properties` in the repository root with your SDK path:
+Requires **JDK 21** and the Android SDK (Gradle downloads the platform it needs once licenses are accepted). Create `local.properties` in the repository root with your SDK path:
 
 ```properties
 sdk.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
@@ -54,7 +50,7 @@ gradlew.bat assembleRelease         # Windows release APK
 ./gradlew assembleRelease           # macOS / Linux release APK
 ```
 
-The build writes an unsigned `app/build/outputs/apk/release/app-release-unsigned.apk` unless you set the `LOHE_KEYSTORE`, `LOHE_KEYSTORE_PASSWORD`, `LOHE_KEY_ALIAS` and `LOHE_KEY_PASSWORD` environment variables; published copies include the release and build ID in their filenames. Debug APKs are separate and are not the public release. To run JVM unit tests:
+The build writes an unsigned `app/build/outputs/apk/release/app-release-unsigned.apk` unless you set `LOHE_KEYSTORE`, `LOHE_KEYSTORE_PASSWORD`, `LOHE_KEY_ALIAS`, and `LOHE_KEY_PASSWORD` (or `keystore.*` in `local.properties`). To run JVM unit tests:
 
 ```cmd
 ./gradlew testDebugUnitTest
@@ -65,8 +61,8 @@ Gradle comes from the wrapper. The app uses Kotlin, Jetpack Compose, Room, and A
 ## Project docs
 
 - [Getting started](docs/guide.md)
-- [Debug control surface (MCP)](docs/MCP.md)
-- [Known gaps and planned work](docs/TODO.md)
+- [Privacy policy](docs/privacy-policy.md)
 - [Lohe landing page](https://dave-patrick.github.io/Lohe/)
+- [Known gaps and planned work](docs/TODO.md)
 
 Lohe means “to hear, to listen, to take something to heart.” Kani keeps an eye on your library so your next listen is ready when you are.
