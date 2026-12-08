@@ -6,13 +6,25 @@
 
 Lohe is a podcast player for listening on your own terms. Find the stories, conversations, news, and curious detours you want to hear. Keep your shows and playlists together, shape Up Next, customize the look to fit your style, and pick up right where you left off.
 
-**[Open the Lohe landing page](https://dave-patrick.github.io/Lohe/)** · **[Download the latest signed release](https://github.com/dave-patrick/Lohe/releases)** · **[Getting started](docs/guide.md)** · **[Privacy policy](https://dave-patrick.github.io/Lohe/privacy/)**
+**Latest release: [Lohe FOSS 1232.0](https://github.com/dave-patrick/Lohe/releases/latest)** · Google Play edition coming soon
+
+**[Open the Lohe landing page](https://dave-patrick.github.io/Lohe/)** · **[Download the latest signed release](https://github.com/dave-patrick/Lohe/releases/latest)** · **[Getting started](docs/guide.md)** · **[Privacy policy](https://dave-patrick.github.io/Lohe/privacy/)**
 
 ## See Lohe
 
-| Home & live signal | Library & shows | Settings overview |
-| --- | --- | --- |
-| ![Lohe home screen with Kani and live audio-reactive audiogram](docs/assets/screenshot-home.png) | ![Lohe library and podcast overview](docs/assets/screenshot-library.png) | ![Settings screen showing appearance, playback, archiving, and downloads](docs/assets/screenshot-settings.png) |
+| Home | Podcasts | Discover | Now Playing | Up Next |
+| --- | --- | --- | --- | --- |
+| <img src="docs/assets/screens/home.webp" alt="Home screen with Your Signal stats and listening history" width="180"> | <img src="docs/assets/screens/podcasts.webp" alt="Podcasts screen with show tiles" width="180"> | <img src="docs/assets/screens/discover.webp" alt="Discover screen with genres and search" width="180"> | <img src="docs/assets/screens/player.webp" alt="Now Playing screen with skip and speed controls" width="180"> | <img src="docs/assets/screens/up-next.webp" alt="Up Next queue" width="180"> |
+
+A one-minute [demo video](https://dave-patrick.github.io/Lohe/#demo) is on the landing page.
+
+## What's new in 1232
+
+- **Fixed:** an out-of-memory crash with very large episode libraries.
+- **Fixed:** the custom accent color picker no longer resizes itself endlessly.
+- **New since 1228:** Played smart playlist and better lock-screen and Bluetooth resume (1229), accent color presets and picker plus a Playlists crash fix (1230), and a live audio-reactive audiogram with a hovering Kani on Home (1231).
+
+See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ## Made for the way you listen
 
@@ -33,7 +45,13 @@ The app code in this repository is exported from the Play Edition by `tools/foss
 
 ## Install the release
 
-Download the latest signed APK from [GitHub Releases](https://github.com/dave-patrick/Lohe/releases), open it on your Android device, and allow app installs from your browser or file manager if Android asks.
+1. Download `Lohe-<version>-foss-release.apk` from the [latest GitHub release](https://github.com/dave-patrick/Lohe/releases/latest).
+2. Open it on your Android device (Android 8.0 or newer). If Android asks, allow your browser or file manager to install apps.
+3. Already have Lohe (FOSS) 1228 or later? Install over it: releases share one signing key, so your library and settings stay.
+
+Optional: check the download against the `SHA256SUMS.txt` file in the same release (`sha256sum -c Lohe-<version>-SHA256SUMS.txt`).
+
+The Google Play edition (`com.lohe.app`) is in testing and will be linked here and on the [landing page](https://dave-patrick.github.io/Lohe/#editions) once it is public. It installs alongside the FOSS edition as a separate app.
 
 ## Build from source
 
@@ -61,6 +79,7 @@ Gradle comes from the wrapper. The app uses Kotlin, Jetpack Compose, Room, and A
 ## Project docs
 
 - [Getting started](docs/guide.md)
+- [Changelog](CHANGELOG.md)
 - [Privacy policy](docs/privacy-policy.md)
 - [Lohe landing page](https://dave-patrick.github.io/Lohe/)
 - [Known gaps and planned work](docs/TODO.md)
