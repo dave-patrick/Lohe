@@ -67,7 +67,7 @@ class ExampleRobolectricTest {
         // Home screen branding, Kani hero & Your Signal card
         composeTestRule.onNodeWithTag("home_branding_row").assertIsDisplayed()
         composeTestRule.onNodeWithTag("home_kani_mascot").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("home_lohe_wordmark_animated").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_lohe_wordmark_static").assertIsDisplayed()
         composeTestRule.onNodeWithTag("home_kani_hero_card").assertDoesNotExist()
         composeTestRule.onNodeWithTag("your_signal_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("your_signal_in_progress_pill").assertIsDisplayed()

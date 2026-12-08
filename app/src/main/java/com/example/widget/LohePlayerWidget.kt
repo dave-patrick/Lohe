@@ -52,6 +52,7 @@ import com.example.R
 import com.example.data.local.LoheDatabase
 import com.example.data.local.LohePreferencesRepository
 import com.example.playback.LohePlaybackService
+import com.example.ui.theme.parseHexColorOrDefault
 import kotlinx.coroutines.flow.first
 
 private object WidgetKeys {
@@ -132,7 +133,8 @@ class LohePlayerWidget : GlanceAppWidget() {
                     isPlaying = isPlaying,
                     progress = progress,
                     skipBackSec = settings?.skipBackSeconds ?: 15,
-                    skipForwardSec = settings?.skipForwardSeconds ?: 30
+                    skipForwardSec = settings?.skipForwardSeconds ?: 30,
+                    accentColor = parseHexColorOrDefault(settings?.appAccentHex ?: "#008EFF")
                 )
             }
         }
@@ -146,11 +148,12 @@ private fun LoheWidgetContent(
     isPlaying: Boolean,
     progress: Float,
     skipBackSec: Int,
-    skipForwardSec: Int
+    skipForwardSec: Int,
+    accentColor: Color = Color(0xFF008EFF)
 ) {
     val bgColor = ColorProvider(Color(0xFF0A0F1A))
     val borderTint = ColorProvider(Color(0xFF1E293B))
-    val blueAccent = ColorProvider(Color(0xFF008EFF))
+    val blueAccent = ColorProvider(accentColor)
     val cyanAccent = ColorProvider(Color(0xFF9AA3B2))
     val white = ColorProvider(Color.White)
     val muted = ColorProvider(Color(0xFF94A3B8))

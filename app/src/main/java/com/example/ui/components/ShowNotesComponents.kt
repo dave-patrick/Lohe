@@ -74,7 +74,7 @@ fun sanitizeExternalNoteUrl(rawUrl: String?): String? {
  */
 fun buildClickableShowNotesAnnotatedString(
     rawHtml: String,
-    linkColor: Color = LoheElectricBlue,
+    linkColor: Color = com.example.ui.theme.LoheDefaultElectricBlue,
     onOpenUrl: (String) -> Unit = {}
 ): AnnotatedString {
     val source = rawHtml.trim()

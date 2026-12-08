@@ -27,7 +27,10 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
@@ -105,6 +108,12 @@ class LohePlaybackService : MediaLibraryService() {
         private val _sharedQueueIdsFlow = MutableStateFlow<List<String>>(emptyList())
         val sharedQueueIdsFlow: StateFlow<List<String>> = _sharedQueueIdsFlow.asStateFlow()
 
+        private val _liveAudioLevelsFlow = MutableStateFlow(FloatArray(22))
+        val liveAudioLevelsFlow: StateFlow<FloatArray> = _liveAudioLevelsFlow.asStateFlow()
+
+        private val _hasLiveAudioSignalFlow = MutableStateFlow(false)
+        val hasLiveAudioSignalFlow: StateFlow<Boolean> = _hasLiveAudioSignalFlow.asStateFlow()
+
         private val resumePositionsByMediaId = ConcurrentHashMap<String, Long>()
 
         fun getCachedResumePositionMs(mediaId: String): Long =
@@ -132,6 +141,7 @@ class LohePlaybackService : MediaLibraryService() {
     private var exoPlayer: ExoPlayer? = null
     private var sessionPlayer: LoheAutoForwardingPlayer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var audioLevelProcessor: LoheAudioLevelProcessor? = null
     private var currentBoostDb: Int = 0
 
     /** Per-podcast skip of the first / last N milliseconds of every episode (0 = off). */
@@ -301,6 +311,31 @@ class LohePlaybackService : MediaLibraryService() {
             }
         }
 
+        private fun ensurePreparedBeforePlay() {
+            if (delegate.mediaItemCount > 0 &&
+                (delegate.playbackState == Player.STATE_IDLE || delegate.playerError != null)
+            ) {
+                val currentItem = delegate.currentMediaItem
+                val cachedPos = resolveStartPosition(currentItem, C.TIME_UNSET)
+                if (delegate.currentPosition <= 0L && cachedPos > 0L) {
+                    delegate.seekTo(delegate.currentMediaItemIndex, cachedPos)
+                }
+                delegate.prepare()
+            }
+        }
+
+        override fun play() {
+            ensurePreparedBeforePlay()
+            super.play()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) {
+                ensurePreparedBeforePlay()
+            }
+            super.setPlayWhenReady(playWhenReady)
+        }
+
         override fun seekToPreviousMediaItem() {
             if (hasPreviousMediaItem()) {
                 val prevIdx = previousMediaItemIndex
@@ -347,9 +382,30 @@ class LohePlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
             .build()
 
-        val rawPlayer = ExoPlayer.Builder(this)
+        val levelProcessor = LoheAudioLevelProcessor(barCount = 22) { bands ->
+            _hasLiveAudioSignalFlow.value = true
+            _liveAudioLevelsFlow.value = bands
+        }
+        audioLevelProcessor = levelProcessor
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(levelProcessor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+
+        val rawPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(skipBackSeconds * 1000L)
             .setSeekForwardIncrementMs(skipForwardSeconds * 1000L)
             .build()
@@ -369,6 +425,8 @@ class LohePlaybackService : MediaLibraryService() {
                     startServiceProgressPersistence(rawPlayer)
                 } else {
                     persistCurrentPlayerProgress(rawPlayer)
+                    audioLevelProcessor?.resetLevels()
+                    _hasLiveAudioSignalFlow.value = false
                 }
                 syncWidgetFromPlayer(rawPlayer)
             }
@@ -594,7 +652,7 @@ class LohePlaybackService : MediaLibraryService() {
                             parentId.startsWith(PREFIX_PLAYLIST) -> {
                                 val plId = parentId.removePrefix(PREFIX_PLAYLIST)
                                 val pl = findPlaylistByIdOrRule(plId)
-                                val allEps = loheDao.getActiveEpisodes().first()
+                                val allEps = loheDao.getAllEpisodesLite().first()
                                 if (pl != null) {
                                     resolvePlaylistEpisodes(pl, allEps).map(::buildPlayableEpisodeItem)
                                 } else {
@@ -713,12 +771,16 @@ class LohePlaybackService : MediaLibraryService() {
             ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                 val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
                 serviceScope.launch {
-                    val recent = resolveMostRecentEpisode()
-                    if (recent != null) {
-                        val (items, startIdx, startPosMs) = buildSharedQueueForEpisode(recent)
-                        future.set(MediaSession.MediaItemsWithStartPosition(items, startIdx, startPosMs))
-                    } else {
-                        future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                    try {
+                        val recent = resolveMostRecentEpisode()
+                        if (recent != null) {
+                            val (items, startIdx, startPosMs) = buildSharedQueueForEpisode(recent)
+                            future.set(MediaSession.MediaItemsWithStartPosition(items, startIdx, startPosMs))
+                        } else {
+                            future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                        }
+                    } catch (t: Throwable) {
+                        future.setException(t)
                     }
                 }
                 return future
@@ -769,7 +831,7 @@ class LohePlaybackService : MediaLibraryService() {
     private fun observeDatabaseAndSyncBrowseTree() {
         // Keep resumePositionsByMediaId hot in memory whenever active episodes change
         serviceScope.launch {
-            loheDao.getActiveEpisodes().collectLatest { episodes ->
+            loheDao.getActiveEpisodesLite().collectLatest { episodes ->
                 episodes.forEach { ep ->
                     cacheResumePositionMs(ep.id, validResumePositionMs(ep))
                 }
@@ -1002,7 +1064,16 @@ class LohePlaybackService : MediaLibraryService() {
 
     private fun handleWidgetPlayPause(player: ExoPlayer) {
         if (player.mediaItemCount > 0) {
-            if (player.isPlaying) player.pause() else player.play()
+            if (player.isPlaying) {
+                player.pause()
+            } else {
+                sessionPlayer?.play() ?: run {
+                    if (player.playbackState == Player.STATE_IDLE || player.playerError != null) {
+                        player.prepare()
+                    }
+                    player.play()
+                }
+            }
             syncWidgetFromPlayer(player)
             return
         }
@@ -1023,7 +1094,7 @@ class LohePlaybackService : MediaLibraryService() {
         return (if (lastId.isNotBlank()) loheDao.getEpisodeById(lastId) else null)
             ?: loheDao.getInProgressEpisodes().first().firstOrNull()
             ?: loheDao.getUpNextEpisodes().first().firstOrNull()
-            ?: loheDao.getActiveEpisodes().first().firstOrNull()
+            ?: loheDao.getActiveEpisodesLite().first().firstOrNull()
     }
 
     suspend fun buildSharedQueueForEpisode(targetEpisode: EpisodeEntity): Triple<List<MediaItem>, Int, Long> {
@@ -1066,7 +1137,7 @@ class LohePlaybackService : MediaLibraryService() {
                     val plId = mediaId.removePrefix(PREFIX_PLAYLIST)
                     val pl = findPlaylistByIdOrRule(plId)
                     if (pl != null) {
-                        val allEps = loheDao.getActiveEpisodes().first()
+                        val allEps = loheDao.getAllEpisodesLite().first()
                         out += resolvePlaylistEpisodes(pl, allEps).map(::buildPlayableEpisodeItem)
                     }
                 }
@@ -1231,7 +1302,8 @@ class LohePlaybackService : MediaLibraryService() {
             effectiveTerms.any { term -> pl.name.contains(term, ignoreCase = true) }
         }
         if (matchingPlaylist != null) {
-            return resolvePlaylistEpisodes(matchingPlaylist, activeEps)
+            val allEps = loheDao.getAllEpisodesLite().first()
+            return resolvePlaylistEpisodes(matchingPlaylist, allEps)
         }
 
         return emptyList()
@@ -1320,7 +1392,7 @@ class LohePlaybackService : MediaLibraryService() {
     }
 
     private fun resolvePlaylistEpisodes(playlist: PlaylistEntity, allEpisodes: List<EpisodeEntity>): List<EpisodeEntity> {
-        val unplayedEpisodes = allEpisodes.filter { !it.isPlayed }
+        val unplayedEpisodes = allEpisodes.filter { !it.isPlayed && !it.isArchived }
         val smart = SmartPlaylistType.entries.find {
             it.name.equals(playlist.smartRuleType, ignoreCase = true) ||
                 it.id.equals(playlist.id, ignoreCase = true)
@@ -1331,6 +1403,12 @@ class LohePlaybackService : MediaLibraryService() {
                 SmartPlaylistType.RECENT_RELEASES -> unplayedEpisodes.sortedByDescending { it.publishedAt }.take(25)
                 SmartPlaylistType.IN_PROGRESS -> unplayedEpisodes.filter { it.resumePositionMs > 0L }
                 SmartPlaylistType.UNPLAYED -> unplayedEpisodes
+                SmartPlaylistType.PLAYED -> allEpisodes
+                    .filter { it.isPlayed }
+                    .sortedWith(
+                        compareByDescending<EpisodeEntity> { if (it.playedAt > 0L) it.playedAt else it.publishedAt }
+                            .thenByDescending { it.publishedAt }
+                    )
                 SmartPlaylistType.DOWNLOADED -> unplayedEpisodes.filter { it.isDownloaded || it.localFilePath.isNotBlank() }
                 SmartPlaylistType.STARRED -> unplayedEpisodes.filter { it.isStarred }
                 SmartPlaylistType.SHORT_EPISODES -> unplayedEpisodes.filter { it.durationMs <= 25 * 60 * 1000L }
@@ -1539,7 +1617,12 @@ class LohePlaybackService : MediaLibraryService() {
         if (rewindMs > 0L && player.currentPosition > 0L) {
             player.seekTo((player.currentPosition - rewindMs).coerceAtLeast(0L))
         }
-        player.play()
+        sessionPlayer?.play() ?: run {
+            if (player.playbackState == Player.STATE_IDLE || player.playerError != null) {
+                player.prepare()
+            }
+            player.play()
+        }
     }
 
     private fun applyLoudnessBoost(audioSessionId: Int, db: Int) {

@@ -228,7 +228,17 @@ class LohePlayerController(
                     appContext,
                     ComponentName(appContext, LohePlaybackService::class.java)
                 )
-                val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+                val future = MediaController.Builder(appContext, sessionToken)
+                    .setListener(object : MediaController.Listener {
+                        override fun onDisconnected(controller: MediaController) {
+                            if (mediaController === controller) {
+                                controller.removeListener(sharedPlayerListener)
+                                mediaController = null
+                                controllerFuture = null
+                            }
+                        }
+                    })
+                    .buildAsync()
                 controllerFuture = future
                 val controller = future.await()
                 mediaController = controller
@@ -502,7 +512,12 @@ class LohePlayerController(
         val player = activeTransportPlayer()
         val ep = _state.value.currentEpisode ?: return
         if (player == null) {
-            _state.value = _state.value.copy(isPlaying = !_state.value.isPlaying)
+            val wantPlay = !_state.value.isPlaying
+            _state.value = _state.value.copy(isPlaying = wantPlay)
+            if (wantPlay) {
+                pendingEpisodeRequest = ep to true
+                connectToPlaybackService()
+            }
             pushWidgetSnapshot()
             return
         }

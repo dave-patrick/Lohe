@@ -60,8 +60,9 @@ class LoheRepository(
 ) {
     private val feedRefreshMutex = Mutex()
     val subscribedPodcasts: Flow<List<PodcastEntity>> = dao.getSubscribedPodcasts()
-    val activeEpisodes: Flow<List<EpisodeEntity>> = dao.getActiveEpisodes()
-    val allEpisodes: Flow<List<EpisodeEntity>> = dao.getAllEpisodes()
+    // Lightweight rows (no notes/chapters/transcript text): these feed long-lived UI lists.
+    val activeEpisodes: Flow<List<EpisodeEntity>> = dao.getActiveEpisodesLite()
+    val allEpisodes: Flow<List<EpisodeEntity>> = dao.getAllEpisodesLite()
     val upNextEpisodes: Flow<List<EpisodeEntity>> = dao.getUpNextEpisodes()
     val inProgressEpisodes: Flow<List<EpisodeEntity>> = dao.getInProgressEpisodes()
     val customPlaylists: Flow<List<PlaylistEntity>> = dao.getCustomPlaylists()
@@ -447,13 +448,22 @@ class LoheRepository(
                     createdAt = now + 3
                 ),
                 PlaylistEntity(
+                    id = SmartPlaylistType.PLAYED.id,
+                    name = SmartPlaylistType.PLAYED.title,
+                    folderName = "Smart Mixes",
+                    smartRuleType = SmartPlaylistType.PLAYED.name,
+                    isPinned = false,
+                    autoDownload = false,
+                    createdAt = now + 4
+                ),
+                PlaylistEntity(
                     id = SmartPlaylistType.DOWNLOADED.id,
                     name = SmartPlaylistType.DOWNLOADED.title,
                     folderName = "Smart Mixes",
                     smartRuleType = SmartPlaylistType.DOWNLOADED.name,
                     isPinned = false,
                     autoDownload = false,
-                    createdAt = now + 4
+                    createdAt = now + 5
                 ),
                 PlaylistEntity(
                     id = SmartPlaylistType.STARRED.id,
@@ -462,7 +472,7 @@ class LoheRepository(
                     smartRuleType = SmartPlaylistType.STARRED.name,
                     isPinned = false,
                     autoDownload = false,
-                    createdAt = now + 5
+                    createdAt = now + 6
                 ),
                 PlaylistEntity(
                     id = SmartPlaylistType.SHORT_EPISODES.id,
@@ -471,7 +481,7 @@ class LoheRepository(
                     smartRuleType = SmartPlaylistType.SHORT_EPISODES.name,
                     isPinned = false,
                     autoDownload = false,
-                    createdAt = now + 6
+                    createdAt = now + 7
                 ),
                 PlaylistEntity(
                     id = "playlist_tech_craft",
@@ -481,7 +491,7 @@ class LoheRepository(
                     episodeIdsCsv = "sample_ep_2,sample_ep_5",
                     isPinned = false,
                     autoDownload = true,
-                    createdAt = now + 7
+                    createdAt = now + 8
                 )
             )
             dao.insertPlaylists(starterPlaylists)
@@ -489,6 +499,24 @@ class LoheRepository(
             val existingAll = dao.getPlaylistById(SmartPlaylistType.EVERYTHING.id)
             if (existingAll != null && existingAll.name == "All Signal") {
                 dao.updatePlaylist(existingAll.copy(name = SmartPlaylistType.EVERYTHING.title))
+            }
+            val existingPlaylists = dao.getCustomPlaylists().first()
+            val hasPlayedSmart = existingPlaylists.any {
+                it.id.equals(SmartPlaylistType.PLAYED.id, ignoreCase = true) ||
+                    it.smartRuleType.equals(SmartPlaylistType.PLAYED.name, ignoreCase = true)
+            }
+            if (!hasPlayedSmart) {
+                dao.insertPlaylist(
+                    PlaylistEntity(
+                        id = SmartPlaylistType.PLAYED.id,
+                        name = SmartPlaylistType.PLAYED.title,
+                        folderName = "Smart Mixes",
+                        smartRuleType = SmartPlaylistType.PLAYED.name,
+                        isPinned = false,
+                        autoDownload = false,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
             }
         }
     }

@@ -38,7 +38,7 @@ EXCLUDE = {
     ".git", "app/src/main/java/com/example/pro", "app/src/debug",
     "app/src/testDebug", "firebase-applet-config.json", "metadata.json", ".env", ".env.example",
     "public", "local.properties", "google-services.json", "app/google-services.json",
-    "my-upload-key.jks", "debug.keystore", ".idea", "build", "app/build", "wear", "wear/build", ".gradle", ".kotlin",
+    "my-upload-key.jks", "debug.keystore", "play-listing", ".idea", "build", "app/build", "wear", "wear/build", ".gradle", ".kotlin",
 }
 EXCLUDE_SUFFIXES = (".jks", ".keystore", ".p12")
 

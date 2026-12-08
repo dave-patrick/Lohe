@@ -246,6 +246,7 @@ enum class ToastPlacement(val label: String) {
 
 data class LoheUserSettings(
     val themePreference: ThemePreference = ThemePreference.DARK,
+    val appAccentHex: String = "#008EFF",
     val reducedMotion: Boolean = false,
     val upNextIndicatorEnabled: Boolean = true,
     val queueIndicatorStyle: QueueIndicatorStyle = QueueIndicatorStyle.DOT,
@@ -309,6 +310,7 @@ class LohePreferencesRepository(private val context: Context) {
 
     private object Keys {
         val THEME = stringPreferencesKey("theme_preference")
+        val APP_ACCENT_HEX = stringPreferencesKey("app_accent_hex")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val INDICATOR_ENABLED = booleanPreferencesKey("up_next_indicator_enabled")
         val INDICATOR_STYLE = stringPreferencesKey("queue_indicator_style")
@@ -397,6 +399,7 @@ class LohePreferencesRepository(private val context: Context) {
             themePreference = runCatching {
                 ThemePreference.valueOf(prefs[Keys.THEME] ?: ThemePreference.DARK.name)
             }.getOrDefault(ThemePreference.DARK),
+            appAccentHex = com.example.ui.theme.normalizeHexColor(prefs[Keys.APP_ACCENT_HEX] ?: "#008EFF"),
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             upNextIndicatorEnabled = prefs[Keys.INDICATOR_ENABLED] ?: true,
             queueIndicatorStyle = effectiveStyle,
@@ -464,6 +467,11 @@ class LohePreferencesRepository(private val context: Context) {
 
     suspend fun setReducedMotion(enabled: Boolean) {
         context.loheDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setAppAccentHex(hex: String) {
+        val normalized = com.example.ui.theme.normalizeHexColor(hex)
+        context.loheDataStore.edit { it[Keys.APP_ACCENT_HEX] = normalized }
     }
 
     suspend fun setUpNextIndicatorEnabled(enabled: Boolean) {

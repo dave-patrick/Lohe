@@ -507,6 +507,13 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
             repository.getBookmarksForEpisode(episode.id).collect { _notesBookmarks.value = it }
         }
         viewModelScope.launch {
+            // List rows are lightweight (no show notes text); load the full row for the sheet.
+            val full = repository.getEpisodeById(episode.id)
+            if (full != null && _episodeNotesSheetTarget.value?.id == episode.id) {
+                _episodeNotesSheetTarget.value = full
+            }
+        }
+        viewModelScope.launch {
             _isNotesExtrasLoading.value = true
             val (chapters, cues) = repository.loadChaptersAndTranscript(episode)
             _notesChapters.value = chapters
@@ -915,6 +922,7 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
                     val allEps = activeEpisodes.value
                     val resolved = playlists
                         .flatMap { pl -> resolvePlaylistEpisodes(pl, allEps) }
+                        .filter { !it.isPlayed }
                         .distinctBy { it.id }
                     if (resolved.isNotEmpty()) {
                         repository.queueEpisodes(resolved, toBeginning = false)
@@ -1283,21 +1291,33 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resolvePlaylistEpisodes(playlist: PlaylistEntity, allEpisodes: List<EpisodeEntity>): List<EpisodeEntity> {
-        val unplayedEpisodes = allEpisodes.filter { !it.isPlayed }
-        val smart = SmartPlaylistType.entries.find { it.name == playlist.smartRuleType }
+        val smart = SmartPlaylistType.entries.find {
+            it.name.equals(playlist.smartRuleType, ignoreCase = true) ||
+                it.id.equals(playlist.id, ignoreCase = true)
+        }
+        if (smart == SmartPlaylistType.PLAYED) {
+            return allEpisodes
+                .filter { it.isPlayed }
+                .sortedWith(
+                    compareByDescending<EpisodeEntity> { if (it.playedAt > 0L) it.playedAt else it.publishedAt }
+                        .thenByDescending { it.publishedAt }
+                )
+        }
+        val unplayedEpisodes = allEpisodes.filter { !it.isPlayed && !it.isArchived }
         if (smart != null) {
             return when (smart) {
                 SmartPlaylistType.EVERYTHING -> unplayedEpisodes.sortedByDescending { it.publishedAt }
                 SmartPlaylistType.RECENT_RELEASES -> unplayedEpisodes.sortedByDescending { it.publishedAt }.take(25)
                 SmartPlaylistType.IN_PROGRESS -> unplayedEpisodes.filter { it.resumePositionMs > 0L }
                 SmartPlaylistType.UNPLAYED -> unplayedEpisodes
+                SmartPlaylistType.PLAYED -> emptyList()
                 SmartPlaylistType.DOWNLOADED -> unplayedEpisodes.filter { it.isDownloaded }
                 SmartPlaylistType.STARRED -> unplayedEpisodes.filter { it.isStarred }
                 SmartPlaylistType.SHORT_EPISODES -> unplayedEpisodes.filter { it.durationMs <= 25 * 60 * 1000L }
             }
         }
-        val assignedPods = playlist.assignedPodcastIdList()
-        val explicitEps = playlist.episodeIdList()
+        val assignedPods = playlist.assignedPodcastIdList().toSet()
+        val explicitEps = playlist.episodeIdList().toSet()
         return unplayedEpisodes.filter { ep ->
             ep.id in explicitEps || ep.podcastId in assignedPods
         }.sortedByDescending { it.publishedAt }
@@ -1384,6 +1404,10 @@ class LoheViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setQueuePresetColor(color: QueuePresetColor) {
         viewModelScope.launch { preferencesRepository.setQueuePresetColor(color) }
+    }
+
+    fun setAppAccentHex(hex: String) {
+        viewModelScope.launch { preferencesRepository.setAppAccentHex(hex) }
     }
 
     fun setCustomHexColor(hex: String, enabled: Boolean) {

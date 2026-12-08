@@ -52,6 +52,8 @@ import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +68,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -74,12 +78,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -110,14 +116,20 @@ import com.example.ui.SettingsSubScreen
 import com.example.ui.components.LoheToastVisual
 import com.example.ui.components.QueueIndicatorBadge
 import com.example.ui.components.computeListeningHistorySummary
+import com.example.ui.theme.AppAccentColor
 import com.example.ui.theme.LoheBackgroundDark
 import com.example.ui.theme.LoheBrightBlueText
 import com.example.ui.theme.LoheCyanAccent
+import com.example.ui.theme.LoheDefaultElectricBlue
 import com.example.ui.theme.LoheElectricBlue
 import com.example.ui.theme.LoheTextMutedDark
 import com.example.ui.theme.LoheTextPrimaryDark
 import com.example.ui.theme.QueuePresetColor
 import com.example.ui.theme.ThemePreference
+import com.example.ui.theme.colorToHexString
+import com.example.ui.theme.colorToHsv
+import com.example.ui.theme.hsvToColor
+import com.example.ui.theme.normalizeHexColor
 import com.example.ui.theme.parseHexColorOrDefault
 import java.util.Locale
 
@@ -135,6 +147,7 @@ fun SettingsContainerScreen(
     onNavigateSubScreen: (SettingsSubScreen) -> Unit,
     onBack: () -> Unit,
     onThemeChange: (ThemePreference) -> Unit,
+    onAppAccentColorChange: (String) -> Unit = {},
     onReducedMotionChange: (Boolean) -> Unit,
     onUpNextIndicatorEnabledChange: (Boolean) -> Unit,
     onIndicatorStyleChange: (QueueIndicatorStyle) -> Unit,
@@ -280,6 +293,7 @@ fun SettingsContainerScreen(
                             importProgressState = importProgressState,
                             lastImportSummary = lastImportSummary,
                             onThemeChange = onThemeChange,
+                            onAppAccentColorChange = onAppAccentColorChange,
                             onReducedMotionChange = onReducedMotionChange,
                             onUpNextIndicatorEnabledChange = onUpNextIndicatorEnabledChange,
                             onIndicatorStyleChange = onIndicatorStyleChange,
@@ -355,6 +369,7 @@ fun SettingsContainerScreen(
                         importProgressState = importProgressState,
                         lastImportSummary = lastImportSummary,
                         onThemeChange = onThemeChange,
+                        onAppAccentColorChange = onAppAccentColorChange,
                         onReducedMotionChange = onReducedMotionChange,
                         onUpNextIndicatorEnabledChange = onUpNextIndicatorEnabledChange,
                         onIndicatorStyleChange = onIndicatorStyleChange,
@@ -425,6 +440,7 @@ private fun SettingsDetailContent(
     importProgressState: ImportProgressState,
     lastImportSummary: ImportResultSummary?,
     onThemeChange: (ThemePreference) -> Unit,
+    onAppAccentColorChange: (String) -> Unit,
     onReducedMotionChange: (Boolean) -> Unit,
     onUpNextIndicatorEnabledChange: (Boolean) -> Unit,
     onIndicatorStyleChange: (QueueIndicatorStyle) -> Unit,
@@ -483,6 +499,7 @@ private fun SettingsDetailContent(
         SettingsSubScreen.APPEARANCE -> AppearanceSettingsSubScreen(
             settings = settings,
             onThemeChange = onThemeChange,
+            onAppAccentColorChange = onAppAccentColorChange,
             onReducedMotionChange = onReducedMotionChange,
             onUpNextIndicatorEnabledChange = onUpNextIndicatorEnabledChange,
             onIndicatorStyleChange = onIndicatorStyleChange,
@@ -767,6 +784,7 @@ private fun ProBadgePill(unlocked: Boolean) {
 private fun AppearanceSettingsSubScreen(
     settings: LoheUserSettings,
     onThemeChange: (ThemePreference) -> Unit,
+    onAppAccentColorChange: (String) -> Unit,
     onReducedMotionChange: (Boolean) -> Unit,
     onUpNextIndicatorEnabledChange: (Boolean) -> Unit,
     onIndicatorStyleChange: (QueueIndicatorStyle) -> Unit,
@@ -776,6 +794,11 @@ private fun AppearanceSettingsSubScreen(
     onOpenProModal: () -> Unit
 ) {
     var hexInput by remember(settings.customHexColor) { mutableStateOf(settings.customHexColor) }
+    var showAccentPickerDialog by remember { mutableStateOf(false) }
+
+    val activeAccentHex = normalizeHexColor(settings.appAccentHex)
+    val activeAccentColor = parseHexColorOrDefault(activeAccentHex)
+    val activeAccentPreset = AppAccentColor.fromHexOrNull(activeAccentHex)
 
     val isDark = MaterialTheme.colorScheme.background == LoheBackgroundDark
     val pillBgUnselected = if (isDark) com.example.ui.theme.LoheSurfaceCardDark else MaterialTheme.colorScheme.surface
@@ -815,6 +838,140 @@ private fun AppearanceSettingsSubScreen(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
+                HorizontalDivider(color = pillBorder)
+            }
+        }
+
+        // App Accent Color section (standard presets + interactive color picker)
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App accent color",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Choose the highlight color used across buttons, tabs, and player controls.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(activeAccentColor)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+                            .clickable { showAccentPickerDialog = true }
+                            .testTag("app_accent_current_swatch")
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppAccentColor.entries.forEach { preset ->
+                        val isSelected = activeAccentPreset == preset
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) LoheElectricBlue else pillBgUnselected)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) LoheElectricBlue else pillBorder,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onAppAccentColorChange(preset.hex) }
+                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                                .testTag("app_accent_${preset.name.lowercase()}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.color)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.2f),
+                                        shape = CircleShape
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    val isCustomSelected = activeAccentPreset == null
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isCustomSelected) LoheElectricBlue else pillBgUnselected)
+                            .border(
+                                width = 1.dp,
+                                color = if (isCustomSelected) LoheElectricBlue else pillBorder,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { showAccentPickerDialog = true }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                            .testTag("app_accent_custom_picker_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isCustomSelected) {
+                                        Modifier.background(activeAccentColor)
+                                    } else {
+                                        Modifier.background(
+                                            Brush.sweepGradient(
+                                                listOf(
+                                                    Color(0xFFEF4444),
+                                                    Color(0xFFF59E0B),
+                                                    Color(0xFF22C55E),
+                                                    Color(0xFF008EFF),
+                                                    Color(0xFFA855F7),
+                                                    Color(0xFFEF4444)
+                                                )
+                                            ),
+                                            CircleShape
+                                        )
+                                    }
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isCustomSelected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isCustomSelected) "Custom ($activeAccentHex)" else "Color picker",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isCustomSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
                 HorizontalDivider(color = pillBorder)
             }
         }
@@ -924,18 +1081,19 @@ private fun AppearanceSettingsSubScreen(
                                     .padding(horizontal = 14.dp, vertical = 9.dp)
                                     .testTag("preset_color_${preset.name.lowercase()}")
                             ) {
-                                if (preset != QueuePresetColor.BLUE &&
-                                    preset != QueuePresetColor.TEAL &&
-                                    preset != QueuePresetColor.AMBER
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(preset.color)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(preset.color)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSelected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.2f),
+                                            shape = CircleShape
+                                        )
+                                        .testTag("preset_color_dot_${preset.name.lowercase()}")
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = preset.label,
                                     style = MaterialTheme.typography.labelLarge,
@@ -1046,6 +1204,249 @@ private fun AppearanceSettingsSubScreen(
             }
         }
     }
+
+    if (showAccentPickerDialog) {
+        AccentColorPickerDialog(
+            initialHex = activeAccentHex,
+            onDismiss = { showAccentPickerDialog = false },
+            onApply = { chosenHex ->
+                onAppAccentColorChange(chosenHex)
+                showAccentPickerDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AccentColorPickerDialog(
+    initialHex: String,
+    onDismiss: () -> Unit,
+    onApply: (String) -> Unit
+) {
+    val initialColor = remember(initialHex) { parseHexColorOrDefault(initialHex, LoheDefaultElectricBlue) }
+    val initialHsv = remember(initialColor) { colorToHsv(initialColor) }
+
+    var hue by remember(initialHex) { mutableFloatStateOf(initialHsv[0]) }
+    var saturation by remember(initialHex) { mutableFloatStateOf(initialHsv[1]) }
+    var value by remember(initialHex) { mutableFloatStateOf(initialHsv[2].coerceAtLeast(0.25f)) }
+    var hexText by remember(initialHex) { mutableStateOf(normalizeHexColor(initialHex)) }
+
+    val pickedColor = hsvToColor(hue, saturation, value)
+    val pickedHex = colorToHexString(pickedColor)
+
+    val hueGradient = remember {
+        Brush.horizontalGradient(
+            listOf(
+                Color(0xFFFF0000),
+                Color(0xFFFFFF00),
+                Color(0xFF00FF00),
+                Color(0xFF00FFFF),
+                Color(0xFF0000FF),
+                Color(0xFFFF00FF),
+                Color(0xFFFF0000)
+            )
+        )
+    }
+    val saturationGradient = Brush.horizontalGradient(
+        listOf(
+            hsvToColor(hue, 0f, value),
+            hsvToColor(hue, 1f, value)
+        )
+    )
+    val valueGradient = Brush.horizontalGradient(
+        listOf(
+            hsvToColor(hue, saturation, 0.25f),
+            hsvToColor(hue, saturation, 1f)
+        )
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // The platform-default (wrap-content) dialog window width never settles with the hex
+        // OutlinedTextField inside: the window re-measures every frame, so the UI never goes idle.
+        // Use a full-width window with our own side margins instead.
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 24.dp),
+        title = { Text("Pick accent color") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("accent_color_picker_dialog"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Live preview bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(pickedColor)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                            .testTag("accent_picker_preview_swatch")
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = pickedHex,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Preview of buttons & active highlights",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pickedColor)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Play",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                // Hue slider
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Hue (${hue.toInt()}°)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(hueGradient)
+                    )
+                    Slider(
+                        value = hue,
+                        onValueChange = {
+                            hue = it
+                            hexText = colorToHexString(hsvToColor(hue, saturation, value))
+                        },
+                        valueRange = 0f..360f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = pickedColor,
+                            activeTrackColor = pickedColor
+                        ),
+                        modifier = Modifier.testTag("accent_picker_hue_slider")
+                    )
+                }
+
+                // Saturation slider
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Saturation (${(saturation * 100).toInt()}%)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(saturationGradient)
+                    )
+                    Slider(
+                        value = saturation,
+                        onValueChange = {
+                            saturation = it
+                            hexText = colorToHexString(hsvToColor(hue, saturation, value))
+                        },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = pickedColor,
+                            activeTrackColor = pickedColor
+                        ),
+                        modifier = Modifier.testTag("accent_picker_saturation_slider")
+                    )
+                }
+
+                // Brightness slider
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Brightness (${(value * 100).toInt()}%)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(valueGradient)
+                    )
+                    Slider(
+                        value = value,
+                        onValueChange = {
+                            value = it
+                            hexText = colorToHexString(hsvToColor(hue, saturation, value))
+                        },
+                        valueRange = 0.25f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = pickedColor,
+                            activeTrackColor = pickedColor
+                        ),
+                        modifier = Modifier.testTag("accent_picker_value_slider")
+                    )
+                }
+
+                // Editable hex input synced with sliders
+                OutlinedTextField(
+                    value = hexText,
+                    onValueChange = { raw ->
+                        hexText = raw
+                        val normalized = normalizeHexColor(raw, defaultHex = "")
+                        if (normalized.isNotBlank()) {
+                            val hsv = colorToHsv(parseHexColorOrDefault(normalized, LoheDefaultElectricBlue))
+                            hue = hsv[0]
+                            saturation = hsv[1]
+                            value = hsv[2].coerceAtLeast(0.25f)
+                        }
+                    },
+                    label = { Text("Hex (#RRGGBB)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("accent_picker_hex_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApply(pickedHex) },
+                colors = ButtonDefaults.buttonColors(containerColor = pickedColor),
+                modifier = Modifier.testTag("accent_picker_apply_button")
+            ) {
+                Text("Apply", color = Color.White)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = { onApply(AppAccentColor.BLUE.hex) },
+                    modifier = Modifier.testTag("accent_picker_reset_button")
+                ) {
+                    Text("Reset")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }
 
 @Composable

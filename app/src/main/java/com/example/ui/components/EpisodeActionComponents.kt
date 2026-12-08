@@ -213,6 +213,7 @@ private data class SlideTrayAction(
     val onClick: () -> Unit
 )
 
+@Composable
 private fun buildTrayActionsFor(
     action: EpisodeSwipeAction,
     episode: EpisodeEntity,

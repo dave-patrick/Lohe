@@ -76,6 +76,7 @@ import com.example.ui.screens.UpNextTabScreen
 import com.example.ui.theme.LoheBackgroundDark
 import com.example.ui.theme.LoheCyanAccent
 import com.example.ui.theme.LoheTheme
+import com.example.ui.theme.parseHexColorOrDefault
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -408,7 +409,10 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
         }
     }
 
-    LoheTheme(themePreference = settings.themePreference) {
+    LoheTheme(
+        themePreference = settings.themePreference,
+        accentColor = parseHexColorOrDefault(settings.appAccentHex)
+    ) {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -461,6 +465,7 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
                                         onNavigateSubScreen = { viewModel.openSettings(it) },
                                         onBack = { viewModel.navigateBackInSettings() },
                                         onThemeChange = viewModel::setThemePreference,
+                                        onAppAccentColorChange = viewModel::setAppAccentHex,
                                         onReducedMotionChange = viewModel::setReducedMotion,
                                         onUpNextIndicatorEnabledChange = viewModel::setUpNextIndicatorEnabled,
                                         onIndicatorStyleChange = viewModel::setQueueIndicatorStyle,
@@ -626,7 +631,7 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
                                             settings = settings,
                                             playlists = customPlaylists,
                                             podcasts = podcasts,
-                                            episodes = activeEpisodes,
+                                            episodes = allEpisodes,
                                             upNextEpisodes = upNextEpisodes,
                                             selectedPlaylistId = selectedPlaylistId,
                                             selectedFolder = selectedFolder,
@@ -803,8 +808,14 @@ fun LoheAppRoot(viewModel: LoheViewModel) {
         }
 
         episodeNotesTarget?.let { targetEp ->
-            val liveEp = activeEpisodes.find { it.id == targetEp.id }
-                ?: allEpisodes.find { it.id == targetEp.id }
+            // Live flags come from the (lightweight) lists; notes text comes from the full target row.
+            val liveEp = (activeEpisodes.find { it.id == targetEp.id }
+                ?: allEpisodes.find { it.id == targetEp.id })
+                ?.copy(
+                    descriptionHtml = targetEp.descriptionHtml,
+                    chaptersJson = targetEp.chaptersJson,
+                    transcriptText = targetEp.transcriptText
+                )
                 ?: previewEpisodes.find { it.id == targetEp.id }
                 ?: targetEp
             val isEpCurrentlyPlaying = playbackState.currentEpisode?.id == liveEp.id && playbackState.isPlaying
