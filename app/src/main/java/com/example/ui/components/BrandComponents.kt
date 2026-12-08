@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -109,6 +110,7 @@ import com.example.data.local.ListeningHistoryRange
 import com.example.data.local.LoheUserSettings
 import com.example.data.local.QueueIndicatorStyle
 import com.example.edition.Edition
+import com.example.playback.LohePlaybackService
 import com.example.ui.theme.LoheBackgroundDark
 import com.example.ui.theme.LoheBorderDark
 import com.example.ui.theme.LoheBrightBlueText
@@ -266,43 +268,18 @@ fun HomeBrandingHeader(
     onKaniSlotPositioned: (LayoutCoordinates) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "home_wordmark_pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.025f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "wordmark_scale"
-    )
+    val infiniteTransition = rememberInfiniteTransition(label = "home_kani_hover")
     val hoverY by infiniteTransition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
+        initialValue = -2f,
+        targetValue = 2f,
         animationSpec = infiniteRepeatable(
-            animation = tween(3600, easing = FastOutSlowInEasing),
+            animation = tween(2600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "kani_hover_y"
     )
-    val hoverX by infiniteTransition.animateFloat(
-        initialValue = -6f,
-        targetValue = 6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "kani_hover_x"
-    )
-    val hoverTilt by infiniteTransition.animateFloat(
-        initialValue = -7f,
-        targetValue = 7f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "kani_hover_tilt"
-    )
+    val context = LocalContext.current
+    val kaniImageLoader = rememberAnimatedWebpImageLoader()
 
     BoxWithConstraints(
         modifier = modifier
@@ -332,18 +309,29 @@ fun HomeBrandingHeader(
                     contentAlignment = Alignment.Center
                 ) {
                     if (showStaticKani) {
-                        Image(
-                            painter = painterResource(id = R.drawable.kani),
-                            contentDescription = "Kani dragonfly mascot",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .size(kaniArtworkSize)
-                                .offset(
-                                    x = if (reducedMotion) 0.dp else hoverX.dp,
-                                    y = if (reducedMotion) 0.dp else hoverY.dp
-                                )
-                                .rotate(if (reducedMotion) 0f else hoverTilt)
-                        )
+                        if (!reducedMotion) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data("file:///android_asset/home-kani-hover.webp")
+                                    .build(),
+                                imageLoader = kaniImageLoader,
+                                placeholder = painterResource(id = R.drawable.kani),
+                                error = painterResource(id = R.drawable.kani),
+                                contentDescription = "Kani dragonfly mascot",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(kaniArtworkSize)
+                                    .offset(y = hoverY.dp)
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.kani),
+                                contentDescription = "Kani dragonfly mascot",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(kaniArtworkSize)
+                            )
+                        }
                     } else {
                         Spacer(
                             modifier = Modifier
@@ -367,8 +355,7 @@ fun HomeBrandingHeader(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(3.16f)
-                    .scale(if (reducedMotion) 1f else pulseScale)
-                    .testTag(if (reducedMotion) "home_lohe_wordmark_static" else "home_lohe_wordmark_animated"),
+                    .testTag("home_lohe_wordmark_static"),
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.Center
             )
@@ -589,9 +576,15 @@ fun computeAudiogramBarHeightDp(
     reducedMotion: Boolean,
     phaseA: Float,
     phaseB: Float,
-    maxHeightDp: Float = 22f
+    maxHeightDp: Float = 22f,
+    liveLevel: Float? = null
 ): Float {
     if (!isPlaying || reducedMotion) return baseHeightDp.coerceIn(4f, maxHeightDp)
+    if (liveLevel != null) {
+        val minBarDp = 4f
+        val level = liveLevel.coerceIn(0f, 1f)
+        return (minBarDp + level * (maxHeightDp - minBarDp)).coerceIn(minBarDp, maxHeightDp)
+    }
     val primaryWave = sin(phaseA + barIndex * 0.68f)
     val secondaryWave = cos(phaseB - barIndex * 0.43f)
     val combinedNorm = ((primaryWave * 0.62f + secondaryWave * 0.38f) + 1f) * 0.5f // 0..1
@@ -713,6 +706,7 @@ fun YourSignalCard(
                     modifier = Modifier.size(134.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    val accentColor = LoheElectricBlue
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val center = Offset(size.width / 2f, size.height / 2f)
                         val outerRadius = size.minDimension * 0.43f
@@ -749,7 +743,7 @@ fun YourSignalCard(
 
                         drawArc(
                             brush = Brush.sweepGradient(
-                                colors = listOf(LoheElectricBlue, LoheCyanAccent, LoheElectricBlue)
+                                colors = listOf(accentColor, LoheCyanAccent, accentColor)
                             ),
                             startAngle = startAngle,
                             sweepAngle = activeSweep,
@@ -848,11 +842,14 @@ fun HomeAudiogramStrip(
     modifier: Modifier = Modifier
 ) {
     val animateWave = isPlaying && !reducedMotion
+    val liveLevels by LohePlaybackService.liveAudioLevelsFlow.collectAsState()
+    val hasLiveAudioSignal by LohePlaybackService.hasLiveAudioSignalFlow.collectAsState()
+    val useLiveAudio = animateWave && hasLiveAudioSignal
     var phaseA by remember { mutableFloatStateOf(0f) }
     var phaseB by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(animateWave) {
-        if (!animateWave) {
+    LaunchedEffect(animateWave, useLiveAudio) {
+        if (!animateWave || useLiveAudio) {
             phaseA = 0f
             phaseB = 0f
             return@LaunchedEffect
@@ -871,10 +868,11 @@ fun HomeAudiogramStrip(
 
     val heights = DEFAULT_AUDIOGRAM_BAR_HEIGHTS
     val filledBars = ((playedPercent / 100f) * heights.size).toInt().coerceIn(1, heights.size)
+    val activeBarColor = LoheElectricBlue
     val activeBrush = Brush.verticalGradient(
-        colors = listOf(LoheCyanAccent, LoheElectricBlue)
+        colors = listOf(LoheCyanAccent, activeBarColor)
     )
-    val inactivePlayingColor = LoheElectricBlue.copy(alpha = 0.34f)
+    val inactivePlayingColor = activeBarColor.copy(alpha = 0.34f)
     val statusDesc = if (animateWave) "Playing audiogram" else "Paused audiogram"
 
     Canvas(
@@ -904,7 +902,8 @@ fun HomeAudiogramStrip(
                 reducedMotion = reducedMotion,
                 phaseA = phaseA,
                 phaseB = phaseB,
-                maxHeightDp = maxHeightDp
+                maxHeightDp = maxHeightDp,
+                liveLevel = if (useLiveAudio) liveLevels.getOrElse(idx) { 0f } else null
             )
             val barHeightPx = barHeightDp.dp.toPx().coerceIn(1f, size.height)
             val left = idx * (barWidthPx + spacing)
@@ -921,7 +920,7 @@ fun HomeAudiogramStrip(
                     )
                 } else {
                     drawRoundRect(
-                        color = LoheElectricBlue,
+                        color = activeBarColor,
                         topLeft = Offset(left, top),
                         size = Size(barWidthPx, barHeightPx),
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadiusPx, cornerRadiusPx)
@@ -1765,7 +1764,8 @@ fun AboutKaniHeroSection(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        val taglineAnnotated = remember {
+        val taglineAccentColor = LoheBrightBlueText
+        val taglineAnnotated = remember(taglineAccentColor) {
             buildAnnotatedString {
                 withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
                     append("ua lohe ‘oe?")
@@ -1773,7 +1773,7 @@ fun AboutKaniHeroSection(
                 withStyle(SpanStyle(color = LoheTextMutedDark, fontWeight = FontWeight.Medium)) {
                     append(" • ")
                 }
-                withStyle(SpanStyle(color = LoheBrightBlueText, fontWeight = FontWeight.Bold)) {
+                withStyle(SpanStyle(color = taglineAccentColor, fontWeight = FontWeight.Bold)) {
                     append("Have you heard?")
                 }
             }

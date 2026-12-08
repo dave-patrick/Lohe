@@ -3220,6 +3220,7 @@ fun VariableSpeedSliderBar(
         )
 
         // Calibrated horizontal tick bar aligned with the slider range
+        val accentTickColor = LoheElectricBlue.copy(alpha = 0.85f)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3245,7 +3246,7 @@ fun VariableSpeedSliderBar(
                 val x = size.width * frac
                 val active = kotlin.math.abs(snapped - k) < 0.04f
                 drawLine(
-                    color = if (active) LoheCyanAccent else LoheElectricBlue.copy(alpha = 0.85f),
+                    color = if (active) LoheCyanAccent else accentTickColor,
                     start = Offset(x, 0f),
                     end = Offset(x, size.height),
                     strokeWidth = if (active) 2.5.dp.toPx() else 1.75.dp.toPx(),

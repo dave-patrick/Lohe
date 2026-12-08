@@ -123,6 +123,7 @@ import com.example.data.local.EpisodeSwipeAction
 import com.example.data.local.LoheUserSettings
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PodcastEntity
+import com.example.data.local.SmartPlaylistType
 import com.example.playback.PlaybackUiState
 import com.example.ui.components.EpisodeBatchAction
 import com.example.ui.components.EpisodeMultiSelectActionBar
@@ -231,7 +232,9 @@ fun PlaylistsTabScreen(
         }
 
         val displayedPlaylists = remember(playlists, selectedFolder, sortNameAsc) {
-            val base = playlists.filter { selectedFolder == "All" || it.folderName == selectedFolder }
+            val base = playlists
+                .filter { selectedFolder == "All" || it.folderName == selectedFolder }
+                .distinctBy { it.id }
             if (sortNameAsc) base.sortedBy { it.name.lowercase() } else base
         }
         var localPlaylists by remember { mutableStateOf(displayedPlaylists) }
@@ -557,8 +560,8 @@ fun PlaylistsTabScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(localPlaylists, key = { it.id }) { pl ->
-                    val plEps = resolvePlaylistEpisodes(pl, episodes)
-                    val totalDurMs = plEps.sumOf { it.durationMs }
+                    val plEps = remember(pl, episodes) { resolvePlaylistEpisodes(pl, episodes) }
+                    val totalDurMs = remember(plEps) { plEps.sumOf { it.durationMs } }
                     val isSelectedPane = isTwoPane && paneDetailPlaylist?.id == pl.id
                     val isSelected = pl.id in activeSelectedPlaylistIds
                     val isDragging = draggingPlaylistId == pl.id
@@ -739,7 +742,8 @@ fun PlaylistsTabScreen(
                                                     onDragStart = { startOffset ->
                                                         sortNameAsc = false
                                                         val itemInfo = playlistGridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == pl.id }
-                                                        val screenPos = gridHandleCoords?.localToWindow(startOffset)
+                                                        val coords = gridHandleCoords
+                                                        val screenPos = if (coords != null && coords.isAttached) coords.localToWindow(startOffset) else null
                                                         dragStartFingerScreenX = screenPos?.x ?: startOffset.x
                                                         dragStartFingerScreenY = screenPos?.y ?: startOffset.y
                                                         dragCurrentFingerScreenX = dragStartFingerScreenX
@@ -825,11 +829,15 @@ fun PlaylistsTabScreen(
                                     IconButton(onClick = { folderDialogTarget = pl }, modifier = Modifier.size(34.dp)) {
                                         Icon(Icons.Filled.Folder, contentDescription = "Move Folder", tint = LoheBrightBlueText, modifier = Modifier.size(16.dp))
                                     }
-                                    IconButton(
-                                        onClick = { if (plEps.isNotEmpty()) onQueueEpisodes(plEps) },
-                                        modifier = Modifier.size(34.dp)
+                                    if (!pl.smartRuleType.equals(SmartPlaylistType.PLAYED.name, ignoreCase = true) &&
+                                        !pl.id.equals(SmartPlaylistType.PLAYED.id, ignoreCase = true)
                                     ) {
-                                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Queue Playlist", tint = LoheBrightBlueText, modifier = Modifier.size(18.dp))
+                                        IconButton(
+                                            onClick = { if (plEps.isNotEmpty()) onQueueEpisodes(plEps) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Queue Playlist", tint = LoheBrightBlueText, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                     IconButton(
                                         onClick = { plEps.firstOrNull()?.let(onPlayEpisode) },
@@ -852,8 +860,8 @@ fun PlaylistsTabScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 itemsIndexed(localPlaylists, key = { _, p -> p.id }) { _, pl ->
-                    val plEps = resolvePlaylistEpisodes(pl, episodes)
-                    val totalDurMs = plEps.sumOf { it.durationMs }
+                    val plEps = remember(pl, episodes) { resolvePlaylistEpisodes(pl, episodes) }
+                    val totalDurMs = remember(plEps) { plEps.sumOf { it.durationMs } }
                     val isSelectedPane = isTwoPane && paneDetailPlaylist?.id == pl.id
                     val isSelected = pl.id in activeSelectedPlaylistIds
                     val isDragging = draggingPlaylistId == pl.id
@@ -951,7 +959,8 @@ fun PlaylistsTabScreen(
                                                 onDragStart = { startOffset ->
                                                     sortNameAsc = false
                                                     val itemInfo = playlistListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == pl.id }
-                                                    val screenY = listHandleCoords?.localToWindow(startOffset)?.y ?: startOffset.y
+                                                    val coords = listHandleCoords
+                                                    val screenY = if (coords != null && coords.isAttached) coords.localToWindow(startOffset).y else startOffset.y
                                                     dragStartFingerScreenY = screenY
                                                     dragCurrentFingerScreenY = screenY
                                                     dragStartItemOffsetY = itemInfo?.offset?.toFloat() ?: 0f
@@ -1195,7 +1204,15 @@ fun PlaylistsTabScreen(
 @Composable
 private fun PlaylistCollageArtwork(episodes: List<EpisodeEntity>, fallbackTitle: String) {
     val distinctShows = remember(episodes) {
-        episodes.distinctBy { it.podcastId }.take(4)
+        val seen = HashSet<String>(8)
+        val picked = ArrayList<EpisodeEntity>(4)
+        for (ep in episodes) {
+            if (seen.add(ep.podcastId)) {
+                picked.add(ep)
+                if (picked.size == 4) break
+            }
+        }
+        picked
     }
     if (distinctShows.size >= 4) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1254,11 +1271,28 @@ fun PlaylistDetailScreen(
     var selectedEpisodeIds by remember(playlist.id) { mutableStateOf(setOf<String>()) }
     val haptic = LocalHapticFeedback.current
 
-    // Played episodes are always automatically hidden from view in playlists
-    val displayed = remember(playlistEpisodes, filterUnplayed, sortNewest) {
-        val unplayedOnly = playlistEpisodes.filter { !it.isPlayed }
-        val base = if (filterUnplayed) unplayedOnly.filter { it.resumePositionMs == 0L } else unplayedOnly
-        if (sortNewest) base.sortedByDescending { it.publishedAt } else base.sortedBy { it.publishedAt }
+    val isPlayedPlaylist = remember(playlist.id, playlist.smartRuleType) {
+        playlist.smartRuleType.equals(SmartPlaylistType.PLAYED.name, ignoreCase = true) ||
+            playlist.id.equals(SmartPlaylistType.PLAYED.id, ignoreCase = true)
+    }
+
+    // Played episodes are hidden in regular playlists, but shown in the built-in Played smart playlist
+    val displayed = remember(playlistEpisodes, filterUnplayed, sortNewest, isPlayedPlaylist) {
+        if (isPlayedPlaylist) {
+            val playedOnly = playlistEpisodes.filter { it.isPlayed }.distinctBy { it.id }
+            val comparator = compareBy<EpisodeEntity> { if (it.playedAt > 0L) it.playedAt else it.publishedAt }
+                .thenBy { it.publishedAt }
+            if (sortNewest) playedOnly.sortedWith(comparator.reversed()) else playedOnly.sortedWith(comparator)
+        } else {
+            val unplayedOnly = playlistEpisodes.filter { !it.isPlayed }.distinctBy { it.id }
+            val base = if (filterUnplayed) unplayedOnly.filter { it.resumePositionMs == 0L } else unplayedOnly
+            if (sortNewest) base.sortedByDescending { it.publishedAt } else base.sortedBy { it.publishedAt }
+        }
+    }
+    val upNextPositionById = remember(upNextEpisodes) {
+        HashMap<String, Int>(upNextEpisodes.size).apply {
+            upNextEpisodes.forEachIndexed { index, episode -> put(episode.id, index + 1) }
+        }
     }
     val activeSelectedIds = remember(selectedEpisodeIds, displayed) {
         val valid = displayed.map { it.id }.toSet()
@@ -1399,7 +1433,7 @@ fun PlaylistDetailScreen(
                                         onDeletePlaylist()
                                     }
                                 )
-                            } else {
+                            } else if (!isPlayedPlaylist) {
                                 DropdownMenuItem(
                                     text = { Text("Queue All Episodes") },
                                     onClick = {
@@ -1470,31 +1504,33 @@ fun PlaylistDetailScreen(
                     Text("Play", color = Color.White, fontWeight = FontWeight.Bold)
                 }
 
-                OutlinedButton(
-                    onClick = { if (displayed.isNotEmpty()) onQueueAll(displayed) },
-                    enabled = displayed.isNotEmpty(),
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = LoheBrightBlueText)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Up Next")
-                }
+                if (!isPlayedPlaylist) {
+                    OutlinedButton(
+                        onClick = { if (displayed.isNotEmpty()) onQueueAll(displayed) },
+                        enabled = displayed.isNotEmpty(),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = LoheBrightBlueText)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Up Next")
+                    }
 
-                IconButton(
-                    onClick = { filterUnplayed = !filterUnplayed },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (filterUnplayed) LoheElectricBlue.copy(alpha = 0.2f) else Color.Transparent)
-                ) {
-                    Icon(
-                        Icons.Filled.FilterList,
-                        contentDescription = "Filter Unplayed",
-                        tint = if (filterUnplayed) LoheCyanAccent else LoheBrightBlueText
-                    )
+                    IconButton(
+                        onClick = { filterUnplayed = !filterUnplayed },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(if (filterUnplayed) LoheElectricBlue.copy(alpha = 0.2f) else Color.Transparent)
+                    ) {
+                        Icon(
+                            Icons.Filled.FilterList,
+                            contentDescription = "Filter Unplayed",
+                            tint = if (filterUnplayed) LoheCyanAccent else LoheBrightBlueText
+                        )
+                    }
                 }
             }
         }
@@ -1526,7 +1562,7 @@ fun PlaylistDetailScreen(
             itemsIndexed(displayed, key = { _, e -> e.id }) { idx, ep ->
                 val isPlayingEp = playbackState.currentEpisode?.id == ep.id && playbackState.isPlaying
                 val isSelected = ep.id in activeSelectedIds
-                val qPos = upNextEpisodes.indexOfFirst { it.id == ep.id }.takeIf { it >= 0 }?.plus(1)
+                val qPos = upNextPositionById[ep.id]
                 SwipeableEpisodeRow(
                     episode = ep,
                     settings = settings,

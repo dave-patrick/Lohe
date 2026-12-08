@@ -13,6 +13,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
+/** Every episodes column, with the large text columns replaced by empty strings. */
+const val EPISODE_LITE_COLUMNS =
+    "id, podcastId, podcastTitle, title, '' AS descriptionHtml, audioUrl, artworkUrl, " +
+        "publishedAt, durationMs, resumePositionMs, isPlayed, isArchived, isDownloaded, " +
+        "localFilePath, isStarred, inUpNext, upNextOrder, chaptersUrl, '' AS chaptersJson, " +
+        "transcriptUrl, transcriptMimeType, '' AS transcriptText, guid, playedAt"
+
 @Dao
 interface LoheDao {
     @Query("SELECT * FROM podcasts WHERE isSubscribed = 1 ORDER BY title ASC")
@@ -50,6 +57,19 @@ interface LoheDao {
 
     @Query("SELECT * FROM episodes ORDER BY publishedAt DESC")
     fun getAllEpisodes(): Flow<List<EpisodeEntity>>
+
+    /**
+     * Lightweight variants for list UIs, playlist resolution and resume-position caching.
+     * They blank the large text columns (show notes HTML, chapters JSON, transcript), which
+     * otherwise put the whole library's text on the heap on every episodes-table change.
+     * Never write these rows back with insert/update; load a single episode with
+     * [getEpisodeById] when its notes, chapters or transcript are needed.
+     */
+    @Query("SELECT $EPISODE_LITE_COLUMNS FROM episodes WHERE isArchived = 0 ORDER BY publishedAt DESC")
+    fun getActiveEpisodesLite(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT $EPISODE_LITE_COLUMNS FROM episodes ORDER BY publishedAt DESC")
+    fun getAllEpisodesLite(): Flow<List<EpisodeEntity>>
 
     @Query("SELECT * FROM episodes WHERE inUpNext = 1 AND isPlayed = 0 AND isArchived = 0 ORDER BY upNextOrder ASC, publishedAt DESC")
     fun getUpNextEpisodes(): Flow<List<EpisodeEntity>>

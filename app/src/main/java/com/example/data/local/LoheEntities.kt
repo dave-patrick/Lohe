@@ -41,6 +41,7 @@ enum class SmartPlaylistType(val id: String, val title: String, val subtitle: St
     RECENT_RELEASES("smart_recent", "Recent Releases", "Fresh episodes published recently"),
     IN_PROGRESS("smart_in_progress", "In Progress", "Continue where you left off"),
     UNPLAYED("smart_unplayed", "Unplayed", "All unplayed episodes waiting"),
+    PLAYED("smart_played", "Played", "Finished episodes & listening history"),
     DOWNLOADED("smart_downloaded", "Downloaded", "Cached on device for offline listening"),
     STARRED("smart_starred", "Bookmarked", "Starred episodes & saved signal"),
     SHORT_EPISODES("smart_short", "Quick Listens", "Compact episodes under 25 minutes")

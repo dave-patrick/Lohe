@@ -27,7 +27,7 @@ Lohe is a podcast player for listening on your own terms. Find the stories, conv
 ## Free, open source, and Lohe Pro
 
 - **Lohe (FOSS)** (`com.lohe.app.foss`, this repository) is completely free and open source, with all core features plus direct Nextcloud/WebDAV and SAF cloud sync without proprietary dependencies.
-- **Lohe — Podcast Player** (`com.lohe.app`, currently in Google Play Closed Testing) shares the same core player and offers an optional one-time **Lohe Pro** upgrade that adds the floating cross-app mini-player, Wear OS companion app, extra Up Next indicator styles, custom queue hex colors, and Google Drive AppData sync.
+- **Lohe — Podcast Player** (`com.lohe.app`, coming soon to Google Play) shares the same core player and offers an optional one-time **Lohe Pro** upgrade that adds the floating cross-app mini-player, Wear OS companion app, extra Up Next indicator styles, custom queue hex colors, and Google Drive AppData sync.
 
 The app code in this repository is exported from the Play Edition by `tools/foss-export`. Please open issues here; code changes to `app/` are made upstream and arrive through the export.
 

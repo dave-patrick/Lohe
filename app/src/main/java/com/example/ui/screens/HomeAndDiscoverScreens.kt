@@ -920,11 +920,12 @@ fun DiscoverTabScreen(
                             .clickable { onOpenPreview(heroItem) }
                             .testTag("discover_card_${heroItem.title}")
                     ) {
+                        val heroGlowColor = LoheElectricBlue.copy(alpha = if (isDark) 0.24f else 0.14f)
                         Canvas(modifier = Modifier.matchParentSize()) {
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        LoheElectricBlue.copy(alpha = if (isDark) 0.24f else 0.14f),
+                                        heroGlowColor,
                                         Color.Transparent
                                     ),
                                     center = Offset(size.width * 0.88f, size.height * 0.15f),
