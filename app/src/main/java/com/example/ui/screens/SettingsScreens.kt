@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1261,6 +1262,11 @@ private fun AccentColorPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        // The platform-default (wrap-content) dialog window width never settles with the hex
+        // OutlinedTextField inside: the window re-measures every frame, so the UI never goes idle.
+        // Use a full-width window with our own side margins instead.
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 24.dp),
         title = { Text("Pick accent color") },
         text = {
             Column(
