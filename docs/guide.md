@@ -4,15 +4,15 @@ Lohe is an Android podcast player built around listening on your own terms. This
 
 ## Install the current release
 
-1. Open the [Lohe 0.11.1 GitHub release](https://github.com/dave-patrick/Lohe/releases/tag/v0.11.1-build-2026.08.11.80) and download `Lohe-0.11.1-build-2026.08.11.80-release.apk`.
+1. Open the [latest GitHub release](https://github.com/dave-patrick/Lohe/releases/latest) (currently 1232.0) and download `Lohe-1232.0-foss-release.apk`.
 2. Open the downloaded APK on your Android device. If Android asks, allow your browser or file manager to install apps.
 3. Launch Lohe and add a podcast from **Discover**, or import an OPML subscription file from your podcast library.
 
-This is a signed Android release distributed through GitHub. It is not listed on Google Play.
+This is the free, open-source edition, signed and distributed through GitHub. A Google Play edition is coming soon; it installs as a separate app.
 
 ## Find and play episodes
 
-- **My Podcasts** contains subscribed shows and their episodes.
+- **Podcasts** contains subscribed shows and their episodes.
 - **Discover** searches the podcast catalog so you can find and subscribe to shows.
 - Tap an episode in a podcast to open its details and notes. Use its Play button to start playback, or add it to **Up Next** to build a listening queue.
 - In Up Next, swipe an episode for Top and End actions, or drag its grip to change the order. Hold it near either screen edge to keep scrolling. Podcast settings can add newly released episodes to the beginning or end of the queue.
@@ -24,7 +24,11 @@ When an episode finishes, Lohe marks it played and removes it from explicit play
 
 Open **Settings → Playback** to set the skip-back and skip-forward intervals, default playback speed, volume boost, voice enhancement, silence handling, and other playback defaults. The player also has episode-level controls. Use the sleep timer from the player when you want playback to stop after a chosen period.
 
-The **Floating player** settings enable optional playback controls over other apps. Android requires the separate Display over other apps permission; the floating player is off until enabled.
+## Make it yours
+
+Open **Settings → Appearance** to choose Dark or Light theme and an app accent color: pick one of 12 presets, or open the custom picker to set any color by hue, saturation, brightness, or hex code. Home shows **Your Signal**, a live audiogram that moves with what is playing.
+
+The floating cross-app player, Wear OS companion, and Google Drive sync are part of the optional Lohe Pro upgrade in the Google Play edition.
 
 ## Organize your listening
 
@@ -45,4 +49,4 @@ Lohe exposes its podcast library and playback through Android's media browser, w
 - [Project landing page](index.html)
 - [Report a bug or request a feature](https://github.com/dave-patrick/Lohe/issues)
 - [Source code](https://github.com/dave-patrick/Lohe)
-- [Debug control surface documentation](MCP.md)
+- [Changelog](https://github.com/dave-patrick/Lohe/blob/main/CHANGELOG.md)
