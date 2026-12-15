@@ -95,4 +95,4 @@ jobs:
         with:
           name: lohe-0.11.2-library-export
           path: ${{ runner.temp }}/out/Lohe-0.11.2-library-export.apk
-          retention-days: 14
+          retention-days: 1
